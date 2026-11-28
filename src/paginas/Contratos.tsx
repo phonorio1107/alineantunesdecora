@@ -19,14 +19,21 @@ export function ListaContratos() {
   const contratos = useContratos(empresaId, ehProprietaria)
   const eventos = useEventos(empresaId)
   const [aberto, setAberto] = useState<Contrato | null>(null)
+  const [verCanceladas, setVerCanceladas] = useState(false)
   const titulo = (id: string) => eventos.data?.find((e) => e.id === id)?.titulo ?? '—'
+  const todos = contratos.data ?? []
+  const canceladas = todos.filter((c) => c.cancelado_em).length
+  const lista = verCanceladas ? todos : todos.filter((c) => !c.cancelado_em)
   return (
     <>
       <section className="cartao" aria-labelledby="t-contratos">
-        <div className="cartao-h"><h2 id="t-contratos">Contratos emitidos</h2></div>
+        <div className="cartao-h">
+          <h2 id="t-contratos">Contratos emitidos</h2>
+          {canceladas ? <button type="button" className="btn btn-g btn-sm" aria-pressed={verCanceladas} onClick={() => setVerCanceladas(!verCanceladas)}>{verCanceladas ? 'Esconder cancelados' : `Ver cancelados (${canceladas})`}</button> : null}
+        </div>
         {contratos.isPending ? <Carregando /> : contratos.isError ? <ErroCaixa erro={contratos.error} aoTentar={() => contratos.refetch()} /> : (
           <div className="linhas">
-            {(contratos.data ?? []).length ? contratos.data!.map((c) => (
+            {lista.length ? lista.map((c) => (
               <button key={c.id} type="button" className="linha" onClick={() => setAberto(c)}>
                 <span className="bolinha saida" aria-hidden="true"><FileSignature size={18} /></span>
                 <span className="cresce">
@@ -35,7 +42,7 @@ export function ListaContratos() {
                 </span>
                 {c.cancelado_em ? <span className="pill ruim">Cancelado</span> : c.assinado_em ? <span className="pill bom">Assinado</span> : <span className="pill atencao">Aguardando assinatura</span>}
               </button>
-            )) : <Vazio titulo="Nenhum contrato emitido ainda." texto="Feche um orçamento e toque em “Gerar contrato”." />}
+            )) : todos.length ? <Vazio titulo="Nenhum contrato valendo." texto="Os cancelados estão em “Ver cancelados”." /> : <Vazio titulo="Nenhum contrato emitido ainda." texto="Feche um orçamento e toque em “Gerar contrato”." />}
           </div>
         )}
       </section>
@@ -104,7 +111,12 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
   const clientes = useClientes(empresaId)
   const estoque = useEstoque(empresaId)
   const emitir = useEmitirContrato()
+  const contratos = useContratos(empresaId, true)
+  const atualizarContrato = useAtualizarContrato()
   const [eventoId, setEventoId] = useState(eventoInicial)
+  /** Já existe versão valendo: pergunta se baixa ela de novo ou cria outra (a anterior fica cancelada). */
+  const [perguntaVersao, setPerguntaVersao] = useState(false)
+  const [baixandoAtual, setBaixandoAtual] = useState(false)
   const itensVenda = useItens(eventoId)
   const [dataPedido, setDataPedido] = useState(hoje())
   const [atendente, setAtendente] = useState(empresa.responsavel_nome ?? '')
@@ -153,8 +165,18 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
     ev && !ev.entrega_em && 'horário de entrega',
   ].filter(Boolean) as string[]
 
-  const gerar = async () => {
+  const valendo = (contratos.data ?? []).filter((c) => c.evento_id === eventoId && !c.cancelado_em).sort((a, b) => b.versao - a.versao)
+  const atual = valendo[0]
+  const baixarAtual = async () => {
+    if (!atual) return
+    setBaixandoAtual(true)
+    try { await baixarContrato(atual) } finally { setBaixandoAtual(false) }
+    avisar(`Contrato ${atual.numero} V.${atual.versao} baixado de novo`)
+    aoFechar()
+  }
+  const gerar = async (novaVersao = false) => {
     setErro(null)
+    if (atual && !novaVersao) return setPerguntaVersao(true)
     if (!ev || !cliente) return setErro('Escolha a venda.')
     if (!lista.length) return setErro('A venda não tem parcelas. Cadastre as parcelas na venda antes de gerar o contrato.')
     const e = empresa
@@ -172,8 +194,10 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
       totais: { valor_servicos: totalServicos, extras: 0, total, pago, pendente: Math.max(0, total - pago) },
     }
     const c = await emitir.mutateAsync({ evento: ev.id, dados })
+    // A versão nova passa a valer: as anteriores ficam canceladas (não precisa cancelar uma por uma).
+    for (const v of valendo) await atualizarContrato.mutateAsync({ id: v.id, cancelado_em: new Date().toISOString() })
     await baixarContrato(c)
-    avisar(`Contrato ${c.numero} V.${c.versao} gerado`)
+    avisar(valendo.length ? `Contrato ${c.numero} V.${c.versao} gerado; a V.${valendo[0].versao} ficou cancelada` : `Contrato ${c.numero} V.${c.versao} gerado`)
     aoFechar()
   }
 
@@ -235,13 +259,26 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
           </div>
         </>
       ) : eventoId ? <Carregando /> : null}
-      {erro || emitir.isError ? <p className="erro-caixa" role="alert">{erro ?? mensagemErro(emitir.error)}</p> : null}
-      <div className="acoes">
-        <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="btn btn-p" onClick={gerar} disabled={!ev || emitir.isPending || (lista.length > 0 && Math.abs(somaParcelas - total) > 0.009)}>
-          <FileSignature size={18} aria-hidden="true" />{emitir.isPending ? 'Gerando…' : 'Gerar contrato em PDF'}
-        </button>
-      </div>
+      {erro || emitir.isError || atualizarContrato.isError ? <p className="erro-caixa" role="alert">{erro ?? mensagemErro(emitir.error ?? atualizarContrato.error)}</p> : null}
+      {perguntaVersao && atual ? (
+        <div className="confirmar" role="alertdialog" aria-label="Já existe um contrato desta venda">
+          <b>Já existe o contrato {atual.numero} V.{atual.versao} desta venda</b>
+          <span>Emitido em {dataBR(atual.emitido_em.slice(0, 10))}{atual.assinado_em ? `, assinado em ${dataBR(atual.assinado_em)}` : ''}. Para mandar de novo o mesmo contrato, baixe ele: não cria versão nova.</span>
+          <span>Crie uma versão nova só se mudou algo (valor, item, parcela ou data). A V.{atual.versao} fica cancelada e a nova passa a valer.</span>
+          <div className="acoes" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-g" onClick={() => setPerguntaVersao(false)}>Voltar</button>
+            <button type="button" className="btn btn-s" onClick={() => gerar(true)} disabled={emitir.isPending || atualizarContrato.isPending}>{emitir.isPending ? 'Gerando…' : `Criar V.${atual.versao + 1}`}</button>
+            <button type="button" className="btn btn-p" onClick={baixarAtual} disabled={baixandoAtual} autoFocus><Download size={18} aria-hidden="true" />{baixandoAtual ? 'Baixando…' : `Baixar a V.${atual.versao}`}</button>
+          </div>
+        </div>
+      ) : (
+        <div className="acoes">
+          <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
+          <button type="button" className="btn btn-p" onClick={() => gerar()} disabled={!ev || emitir.isPending || atualizarContrato.isPending || (lista.length > 0 && Math.abs(somaParcelas - total) > 0.009)}>
+            <FileSignature size={18} aria-hidden="true" />{emitir.isPending ? 'Gerando…' : 'Gerar contrato em PDF'}
+          </button>
+        </div>
+      )}
     </Folha>
   )
 }
