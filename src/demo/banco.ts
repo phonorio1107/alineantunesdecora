@@ -337,6 +337,7 @@ const PADROES: Record<string, Linha> = {
 function inserir(tabela: string, dados: Linha): Linha {
   const linha: Linha = { ...base(usuario ?? PROPRIETARIA), ...PADROES[tabela], ...dados, criado_por: usuario, criado_em: agora(), atualizado_em: agora() }
   if (tabela === 'lancamentos') travar(linha)
+  if (tabela === 'lancamentos' && linha.recorrencia_id && !linha.recorrencia_mes) linha.recorrencia_mes = `${String(linha.data_vencimento).slice(0, 7)}-01`
   if (tabela === 'estoque_movimentos' && (linha.motivo !== 'ajuste' || linha.evento_id)) throw new ErroBanco('42501', 'new row violates row-level security policy')
   if (tabela === 'pecas' && T.pecas.some((p) => !p.excluido_em && String(p.codigo).trim().toLowerCase() === String(linha.codigo).trim().toLowerCase())) {
     throw new ErroBanco('23505', 'duplicate key value violates unique constraint "pecas_codigo_idx"', 409)
@@ -351,10 +352,22 @@ function inserir(tabela: string, dados: Linha): Linha {
 }
 function atualizar(tabela: string, linha: Linha, dados: Linha) {
   if (tabela === 'lancamentos') { travar(linha); travar({ ...linha, ...dados }) }
+  const statusAntes = linha.status
   if ('empresa_id' in dados && dados.empresa_id !== linha.empresa_id) throw new ErroBanco('42501', 'Não é permitido mover um registro para outra empresa.')
   Object.assign(linha, dados, { atualizado_em: agora() })
   if (tabela === 'eventos_itens') sincronizarEm(T, String(linha.evento_id))
   if (tabela === 'eventos' && ('status' in dados || 'excluido_em' in dados)) sincronizarEm(T, String(linha.id))
+  if (tabela === 'eventos' && 'status' in dados) contasDoEventoCancelado(linha, statusAntes)
+}
+
+/** Como o gatilho do banco: cancelar a venda tira as contas em aberto; reativar traz de volta. */
+function contasDoEventoCancelado(ev: Linha, statusAntes: unknown) {
+  if (statusAntes === ev.status) return
+  for (const l of T.lancamentos.filter((x) => x.evento_id === ev.id)) {
+    if (mesFechado(String(l.data_vencimento))) continue
+    if (ev.status === 'cancelado' && !l.data_pagamento && !l.excluido_em) Object.assign(l, { excluido_em: agora(), cancelado_com_evento: true })
+    else if (statusAntes === 'cancelado' && l.cancelado_com_evento) Object.assign(l, { excluido_em: null, cancelado_com_evento: false })
+  }
 }
 
 const addDias = (iso: string, n: number) => {
@@ -441,6 +454,34 @@ const RPC: Record<string, (p: Linha) => unknown> = {
     }
     return inserir('contratos', { evento_id: ev.id, numero, versao, emitido_em: agora(), assinado_em: null, cancelado_em: null, dados: p.p_dados })
   },
+  alterar_lancamento(p) {
+    if (!veFin()) throw new ErroBanco('42501', 'Lançamento não encontrado.')
+    const valor = Math.round(num(p.p_valor) * 100) / 100
+    const data = String(p.p_data ?? '')
+    if (!(valor > 0) || !data) throw new ErroBanco('22023', 'Informe valor e data.', 400)
+    const l = T.lancamentos.find((x) => x.id === p.p_lancamento && !x.excluido_em)
+    if (!l) throw new ErroBanco('42501', 'Lançamento não encontrado.')
+    atualizar('lancamentos', l, { valor, data_vencimento: data })
+    if (!p.p_seguintes) return 1
+    const dia = Number(data.slice(8, 10))
+    const noMes = (iso: string) => { const [y, m] = iso.split('-').map(Number); const fim = new Date(y, m, 0).getDate(); return `${iso.slice(0, 7)}-${String(Math.min(dia, fim)).padStart(2, '0')}` }
+    let n = 1
+    if (l.recorrencia_id) {
+      const r = T.recorrencias.find((x) => x.id === l.recorrencia_id)
+      if (r) Object.assign(r, { valor, dia_vencimento: dia, atualizado_em: agora() })
+      const mes = String(l.recorrencia_mes ?? l.data_vencimento).slice(0, 7)
+      for (const x of T.lancamentos.filter((y) => y.recorrencia_id === l.recorrencia_id && y.id !== l.id && !y.data_pagamento && !y.excluido_em && String(y.recorrencia_mes ?? y.data_vencimento).slice(0, 7) > mes)) {
+        if (mesFechado(String(x.data_vencimento))) continue
+        atualizar('lancamentos', x, { valor, data_vencimento: noMes(String(x.recorrencia_mes ?? x.data_vencimento)) }); n++
+      }
+    } else if (l.parcela_grupo) {
+      for (const x of T.lancamentos.filter((y) => y.parcela_grupo === l.parcela_grupo && num(y.parcela_num) > num(l.parcela_num) && !y.data_pagamento && !y.excluido_em)) {
+        if (mesFechado(String(x.data_vencimento))) continue
+        atualizar('lancamentos', x, { valor, data_vencimento: noMes(String(x.data_vencimento)) }); n++
+      }
+    }
+    return n
+  },
   gerar_recorrencias(p) {
     if (!veFin()) throw new ErroBanco('42501', 'Sem acesso ao financeiro desta empresa.')
     let criados = 0
@@ -455,9 +496,10 @@ const RPC: Record<string, (p: Linha) => unknown> = {
         if (`${ym}-01` > ate) break
         if (inicio && ym < inicio) continue
         const venc = `${ym}-${String(Math.min(num(r.dia_vencimento), fim.getDate())).padStart(2, '0')}`
-        const existe = T.lancamentos.some((l) => l.recorrencia_id === r.id && !l.excluido_em && String(l.data_vencimento).slice(0, 7) === ym)
+        // Apagado também conta: o mês não volta sozinho.
+        const existe = T.lancamentos.some((l) => l.recorrencia_id === r.id && String(l.recorrencia_mes ?? l.data_vencimento).slice(0, 7) === ym)
         if (!existe && !mesFechado(venc)) {
-          T.lancamentos.push({ ...base(usuario ?? PROPRIETARIA), tipo: r.tipo ?? 'saida', valor: r.valor, data_vencimento: venc, data_pagamento: null, conta_id: r.conta_id, categoria_id: r.categoria_id, evento_id: null, recorrencia_id: r.id, descricao: r.descricao })
+          T.lancamentos.push({ ...base(usuario ?? PROPRIETARIA), tipo: r.tipo ?? 'saida', valor: r.valor, data_vencimento: venc, data_pagamento: null, conta_id: r.conta_id, categoria_id: r.categoria_id, evento_id: null, recorrencia_id: r.id, recorrencia_mes: `${ym}-01`, descricao: r.descricao })
           criados++
         }
       }

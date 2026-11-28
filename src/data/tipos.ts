@@ -182,6 +182,10 @@ export interface Lancamento extends Padrao {
   /** Cartão de crédito: em quantas vezes o cliente parcelou e os juros da operadora repassados a ele (fora do lucro). */
   cartao_vezes?: number | null
   cartao_juros?: number | null
+  /** Conta recorrente: mês a que pertence (não muda se a data mudar). */
+  recorrencia_mes?: string | null
+  /** Saiu do caixa porque a venda foi cancelada; volta se a venda for reativada. */
+  cancelado_com_evento?: boolean
 }
 
 export type FormaPagamento = 'pix' | 'transferencia' | 'dinheiro' | 'cartao_credito' | 'cartao_debito' | 'boleto'

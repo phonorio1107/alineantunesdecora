@@ -455,6 +455,16 @@ export function useAtualizarLancamento() {
   })
 }
 
+/** Muda valor e data; com "seguintes", vale também para os próximos meses (recorrente) ou parcelas (parcelado). */
+export function useAlterarLancamento() {
+  const invalidar = useInvalidar()
+  return useMutation({
+    mutationFn: async (p: { id: string; valor: number; data: string; seguintes: boolean }) =>
+      verificar('alterar lançamento', await supabase.rpc('alterar_lancamento', { p_lancamento: p.id, p_valor: p.valor, p_data: p.data, p_seguintes: p.seguintes })) as number,
+    onSuccess: () => invalidar('lancamentos', 'saldos', 'resultados', 'recorrencias'),
+  })
+}
+
 export function useAtualizarEvento() {
   const invalidar = useInvalidar()
   return useMutation({
@@ -462,7 +472,8 @@ export function useAtualizarEvento() {
       verificar('atualizar evento', await supabase.from('eventos').update(campos).eq('id', id))
       return id
     },
-    onSuccess: (id) => { sincronizarGoogle('evento', id); return invalidar('eventos', 'resultados', 'estoque') },
+    // Cancelar a venda tira as contas pendentes dela (gatilho no banco): o caixa precisa recarregar.
+    onSuccess: (id) => { sincronizarGoogle('evento', id); return invalidar('eventos', 'resultados', 'estoque', 'lancamentos', 'saldos') },
   })
 }
 

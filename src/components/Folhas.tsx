@@ -5,8 +5,8 @@ import { useNavigate } from 'react-router-dom'
 import { Check, Lock, Receipt } from 'lucide-react'
 import { useAvisar, useEmpresa, useFolhas } from '../app/contexto'
 import {
-  buscarDocumento, useAtualizarLancamento, useCategorias, useClientes, useContas, useCriarCliente, useCriarEvento, useCriarLancamento,
-  useDesativarRecorrencia, useEventos, useExcluirLancamento, useExcluirParcelas, useFechamentos, useMarcarPago,
+  buscarDocumento, useAlterarLancamento, useAtualizarLancamento, useCategorias, useClientes, useContas, useCriarCliente, useCriarEvento, useCriarLancamento,
+  useDesativarRecorrencia, useEventos, useExcluirLancamento, useRecorrencias, useExcluirParcelas, useFechamentos, useMarcarPago,
 } from '../data/consultas'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
@@ -46,6 +46,8 @@ function LancarFolha({ tipoInicial = 'saida', eventoId, aoFechar }: { tipoInicia
   const contas = useContas(empresaId)
   const eventos = useEventos(empresaId)
   const criar = useCriarLancamento(empresaId)
+  const recorrencias = useRecorrencias(empresaId)
+  const [outraMesmo, setOutraMesmo] = useState(false)
   const mesFechado = useMesFechado()
   const { register, handleSubmit, watch, setValue, control, formState: { errors } } = useForm<NovoLancamento, unknown, LancamentoValido>({
     resolver: zodResolver(esquemaLancamento),
@@ -64,7 +66,13 @@ function LancarFolha({ tipoInicial = 'saida', eventoId, aoFechar }: { tipoInicia
     if (contas.data?.[0] && !watch('conta_id')) setValue('conta_id', contas.data[0].id)
   }, [contas.data, setValue, watch])
   const cats = (categorias.data ?? []).filter((c) => c.tipo === tipo)
+  // Já existe uma conta "todo mês" nesta categoria? Criar outra duplica a despesa (ex.: dois aluguéis).
+  const categoriaEscolhida = watch('categoria_id')
+  const jaRepete = repetir === 'mensal' && categoriaEscolhida
+    ? (recorrencias.data ?? []).filter((r) => r.categoria_id === categoriaEscolhida && (r.tipo ?? 'saida') === tipo)
+    : []
   const enviar = handleSubmit(async (v) => {
+    if (jaRepete.length && !outraMesmo) return
     await criar.mutateAsync({ l: v, nomeCategoria: cats.find((c) => c.id === v.categoria_id)?.nome ?? 'Lançamento' })
     avisar(v.repetir === 'parcelado' ? `${v.parcelas} parcelas salvas` : v.repetir === 'mensal' ? 'Salvo; repete todo mês' : v.tipo === 'entrada' ? 'Entrada salva' : 'Saída salva')
     aoFechar()
@@ -172,6 +180,18 @@ function LancarFolha({ tipoInicial = 'saida', eventoId, aoFechar }: { tipoInicia
               </div>
             ) : null}
           </>
+        ) : repetir === 'mensal' && jaRepete.length ? (
+          <div className="erro-caixa" role="alert" style={{ display: 'grid', gap: 8 }}>
+            <span>
+              <b>Já existe {jaRepete.length > 1 ? `${jaRepete.length} contas` : 'uma conta'} todo mês nesta categoria:</b>{' '}
+              {jaRepete.map((r) => `${r.descricao} (${formatBRL(Number(r.valor))} todo dia ${r.dia_vencimento})`).join('; ')}.
+              {' '}Para mudar o valor ou o dia, abra um lançamento dela e toque em Editar. Criar outra aqui soma mais uma despesa todo mês.
+            </span>
+            <label className="chave" style={{ margin: 0 }}>
+              <span>É outra conta, criar mesmo assim</span>
+              <input type="checkbox" checked={outraMesmo} onChange={(e) => setOutraMesmo(e.target.checked)} />
+            </label>
+          </div>
         ) : repetir === 'mensal' ? (
           <div className="previa" aria-live="polite">
             <b>Todo dia {Number((data || hoje()).slice(8, 10))}</b>
@@ -187,7 +207,7 @@ function LancarFolha({ tipoInicial = 'saida', eventoId, aoFechar }: { tipoInicia
         {criar.isError ? <p className="erro-caixa" role="alert">{mensagemErro(criar.error)}</p> : null}
         <div className="acoes">
           <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
-          <button type="submit" className="btn btn-p" disabled={criar.isPending || !!fechado}>
+          <button type="submit" className="btn btn-p" disabled={criar.isPending || !!fechado || (jaRepete.length > 0 && !outraMesmo)}>
             <Check size={18} aria-hidden="true" />
             {criar.isPending ? 'Salvando…' : repetir === 'parcelado' && nParcelas >= 2 ? `Salvar ${nParcelas} parcelas` : 'Salvar lançamento'}
           </button>
@@ -217,7 +237,10 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
   const pararRepeticao = useDesativarRecorrencia()
   const atualizar = useAtualizarLancamento()
   const mesFechado = useMesFechado()
-  const [confirmando, setConfirmando] = useState<false | 'um' | 'seguintes' | 'parar'>(false)
+  const [confirmando, setConfirmando] = useState<false | 'um' | 'seguintes' | 'parar' | 'serie'>(false)
+  const alterar = useAlterarLancamento()
+  /** Mudou valor ou data de um lançamento recorrente/parcelado: pergunta se vale para os seguintes. */
+  const [perguntaSeguintes, setPerguntaSeguintes] = useState<null | { valor: number; data: string }>(null)
   const [editando, setEditando] = useState(false)
   const [valor, setValor] = useState('')
   const [venc, setVenc] = useState('')
@@ -234,8 +257,9 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
   const ev = eventos.data?.find((e) => e.id === l.evento_id) ?? null
   const cli = ev?.cliente_id ? clientes.data?.find((c) => c.id === ev.cliente_id) : null
   const travado = mesFechado(l.data_pagamento ?? l.data_vencimento)
-  const erro = marcar.error ?? excluir.error ?? atualizar.error ?? excluirParcelas.error ?? pararRepeticao.error
+  const erro = marcar.error ?? excluir.error ?? atualizar.error ?? excluirParcelas.error ?? pararRepeticao.error ?? alterar.error
   const temSeguintes = !!l.parcela_grupo && (l.parcela_num ?? 0) < (l.parcela_total ?? 0)
+  const emSerie = !!l.recorrencia_id || temSeguintes
 
   const salvarEdicao = async () => {
     const r = valorEmReais.safeParse(valor)
@@ -246,16 +270,26 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
     const t = valorEmReais.safeParse(totalEd)
     const total = totalEd.trim() && t.success ? t.data : null
     if (credito && total !== null && total < v) return setErroEd('O total no cartão não pode ser menor que o valor.')
-    await atualizar.mutateAsync({
-      id: l.id, valor: v, data_vencimento: venc,
-      ...(l.tipo === 'entrada' ? {
+    if (l.tipo === 'entrada') {
+      await atualizar.mutateAsync({
+        id: l.id,
         forma_pagamento: formaEd || null,
         cartao_vezes: credito ? vezesEd : null,
         cartao_juros: credito ? cartaoComJuros(v, total, vezesEd).juros : null,
-      } : {}),
-    })
+      })
+    }
+    const mudou = Math.abs(v - Number(l.valor)) > 0.001 || venc !== l.data_vencimento
+    if (mudou && emSerie) return setPerguntaSeguintes({ valor: v, data: venc })
+    if (mudou) await alterar.mutateAsync({ id: l.id, valor: v, data: venc, seguintes: false })
     setEditando(false)
     avisar('Lançamento atualizado')
+  }
+  const aplicarSerie = async (seguintes: boolean) => {
+    if (!perguntaSeguintes) return
+    const n = await alterar.mutateAsync({ id: l.id, valor: perguntaSeguintes.valor, data: perguntaSeguintes.data, seguintes })
+    setPerguntaSeguintes(null)
+    setEditando(false)
+    avisar(seguintes && n > 1 ? `Atualizado este e mais ${n - 1}` : 'Lançamento atualizado')
   }
   const recibo = async () => {
     setGerando(true)
@@ -286,6 +320,19 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
       {erro ? <p className="erro-caixa" role="alert">{mensagemErro(erro)}</p> : null}
       {travado ? (
         <p className="muted" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Lock size={16} aria-hidden="true" /> {nomeMes(mesDe(l.data_pagamento ?? l.data_vencimento))} está fechado. Para alterar, reabra o mês em Relatórios.</p>
+      ) : perguntaSeguintes ? (
+        <div className="confirmar" role="alertdialog" aria-label="Aplicar aos próximos?">
+          <b>{l.recorrencia_id ? 'Mudar também os próximos meses?' : 'Mudar também as próximas parcelas?'}</b>
+          <span className="num">
+            {formatBRL(perguntaSeguintes.valor)}{perguntaSeguintes.data !== l.data_vencimento ? ` no dia ${Number(perguntaSeguintes.data.slice(8, 10))}` : ''}.
+            {' '}{l.recorrencia_id ? 'Os meses seguintes que ainda não foram pagos passam a ter esse valor e dia; os já pagos não mudam.' : 'As parcelas seguintes ainda não pagas passam a ter esse valor e dia.'}
+          </span>
+          <div className="acoes" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-g" onClick={() => setPerguntaSeguintes(null)} disabled={alterar.isPending}>Voltar</button>
+            <button type="button" className="btn btn-s" onClick={() => aplicarSerie(false)} disabled={alterar.isPending}>Só este</button>
+            <button type="button" className="btn btn-p" onClick={() => aplicarSerie(true)} disabled={alterar.isPending} autoFocus>{l.recorrencia_id ? 'Este e os próximos' : 'Esta e as seguintes'}</button>
+          </div>
+        </div>
       ) : editando ? (
         <div className="duas">
           <Campo id="e-valor" rotulo="Valor"><input id="e-valor" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} onBlur={(e) => setValor(formatarValorDigitado(e.target.value))} /></Campo>
@@ -313,7 +360,7 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
           {erroEd ? <p className="erro-caixa" role="alert" style={{ gridColumn: '1 / -1' }}>{erroEd}</p> : null}
           <div className="acoes" style={{ gridColumn: '1 / -1' }}>
             <button type="button" className="btn btn-s" onClick={() => setEditando(false)}>Cancelar</button>
-            <button type="button" className="btn btn-p" onClick={salvarEdicao} disabled={atualizar.isPending}>Salvar alteração</button>
+            <button type="button" className="btn btn-p" onClick={salvarEdicao} disabled={atualizar.isPending || alterar.isPending}>Salvar alteração</button>
           </div>
         </div>
       ) : confirmando === 'um' ? (
@@ -324,6 +371,10 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
         <Confirmar titulo={`Excluir a parcela ${l.parcela_num} e as seguintes?`} texto="Saem as que ainda não foram pagas, desta até a última. As já pagas continuam." rotulo="Excluir parcelas"
           ocupado={excluirParcelas.isPending} aoCancelar={() => setConfirmando(false)}
           aoConfirmar={async () => { await excluirParcelas.mutateAsync({ grupo: l.parcela_grupo!, aPartirDe: l.parcela_num! }); avisar('Parcelas excluídas'); aoFechar() }} />
+      ) : confirmando === 'serie' ? (
+        <Confirmar titulo="Excluir esta conta e as próximas?" texto={`Esta e os meses seguintes que ainda não foram pagos saem do caixa, e ela para de repetir. Os já pagos continuam. Use para apagar uma repetição criada a mais.`} rotulo="Excluir repetição"
+          ocupado={pararRepeticao.isPending} aoCancelar={() => setConfirmando(false)}
+          aoConfirmar={async () => { await pararRepeticao.mutateAsync({ id: l.recorrencia_id!, depoisDe: addDias(l.data_vencimento, -1) }); avisar('Repetição excluída'); aoFechar() }} />
       ) : confirmando === 'parar' ? (
         <Confirmar titulo="Parar de repetir?" texto={`Os meses previstos depois de ${dataBR(l.data_vencimento)} saem do caixa. Este e os já pagos continuam.`} rotulo="Parar de repetir"
           ocupado={pararRepeticao.isPending} aoCancelar={() => setConfirmando(false)}
@@ -333,6 +384,7 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
           <button type="button" className="btn btn-g" onClick={() => setConfirmando('um')}>{l.parcela_grupo ? 'Excluir parcela' : 'Excluir'}</button>
           {temSeguintes ? <button type="button" className="btn btn-g" onClick={() => setConfirmando('seguintes')}>Excluir esta e as seguintes</button> : null}
           {l.recorrencia_id ? <button type="button" className="btn btn-g" onClick={() => setConfirmando('parar')}>Parar de repetir</button> : null}
+          {l.recorrencia_id && !l.data_pagamento ? <button type="button" className="btn btn-g" onClick={() => setConfirmando('serie')}>Excluir esta e as próximas</button> : null}
           <button type="button" className="btn btn-s" onClick={() => { setValor(formatarValorDigitado(String(l.valor).replace('.', ','))); setVenc(l.data_vencimento); setFormaEd(l.forma_pagamento ?? ''); setVezesEd(l.cartao_vezes ?? 1); setTotalEd(Number(l.cartao_juros) > 0 ? formatarValorDigitado((Number(l.valor) + Number(l.cartao_juros)).toFixed(2).replace('.', ',')) : ''); setErroEd(null); setEditando(true) }}>Editar</button>
           {l.tipo === 'entrada' && l.data_pagamento ? (
             <button type="button" className="btn btn-s" onClick={recibo} disabled={gerando}><Receipt size={18} aria-hidden="true" />{gerando ? 'Gerando…' : 'Recibo em PDF'}</button>

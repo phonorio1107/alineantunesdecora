@@ -93,6 +93,7 @@ export function EventoDetalhe() {
   const [fechando, setFechando] = useState(false)
   const [emitindo, setEmitindo] = useState(false)
   const [desistindo, setDesistindo] = useState(false)
+  const [cancelandoVenda, setCancelandoVenda] = useState(false)
   // Lançamentos do evento: busca direta (o evento pode estar fora do período carregado no painel).
   const lancs = useQuery({
     queryKey: ['lancamentos', empresaId, 'evento', id],
@@ -183,10 +184,29 @@ export function EventoDetalhe() {
             <div className="chips" role="group" aria-label="Situação do evento">
               {(['confirmado', 'realizado', 'cancelado'] as const).map((st) => (
                 <button key={st} type="button" className="chip" aria-pressed={ev.status === st} disabled={atualizar.isPending}
-                  onClick={async () => { await atualizar.mutateAsync({ id: ev.id, status: st }); avisar(`Evento marcado como ${STATUS_NOME[st].toLowerCase()}`) }}>{STATUS_NOME[st]}</button>
+                  onClick={async () => {
+                    if (st === ev.status) return
+                    if (st === 'cancelado') return setCancelandoVenda(true)
+                    const voltando = ev.status === 'cancelado'
+                    await atualizar.mutateAsync({ id: ev.id, status: st })
+                    avisar(voltando ? 'Venda reativada; as contas em aberto voltaram para o caixa' : `Evento marcado como ${STATUS_NOME[st].toLowerCase()}`)
+                  }}>{STATUS_NOME[st]}</button>
               ))}
             </div>
           </div>
+          {cancelandoVenda ? (() => {
+            const abertas = lista.filter((x) => !x.data_pagamento)
+            const receber = abertas.filter((x) => x.tipo === 'entrada').reduce((t, x) => t + Number(x.valor), 0)
+            const pagar = abertas.filter((x) => x.tipo === 'saida').reduce((t, x) => t + Number(x.valor), 0)
+            return (
+              <Confirmar titulo="Cancelar esta venda?"
+                texto={veFinanceiro && abertas.length
+                  ? `As contas ainda em aberto saem do caixa: ${formatBRL(receber)} a receber e ${formatBRL(pagar)} a pagar. O que já foi pago continua. Se reativar a venda, elas voltam.`
+                  : 'As contas ainda em aberto desta venda saem do caixa. O que já foi pago continua. Se reativar a venda, elas voltam.'}
+                rotulo="Cancelar venda" ocupado={atualizar.isPending} aoCancelar={() => setCancelandoVenda(false)}
+                aoConfirmar={async () => { await atualizar.mutateAsync({ id: ev.id, status: 'cancelado' }); setCancelandoVenda(false); avisar('Venda cancelada; as contas em aberto saíram do caixa') }} />
+            )
+          })() : null}
           {atualizar.isError ? <p className="erro-caixa" role="alert">{mensagemErro(atualizar.error)}</p> : null}
         </div>
       ) : null}

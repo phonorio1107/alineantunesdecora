@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Download, FileSignature, Trash2 } from 'lucide-react'
 import { useAvisar, useEmpresa } from '../app/contexto'
-import { buscarDadosFiscais, useAtualizarContrato, useClientes, useContratos, useEmitirContrato, useEstoque, useEventos, useItens } from '../data/consultas'
+import { buscarDadosFiscais, useAtualizarContrato, useAtualizarEvento, useClientes, useContratos, useEmitirContrato, useEstoque, useEventos, useItens } from '../data/consultas'
 import { FORMA_NOME, type Contrato, type DadosContrato, type Evento, type Lancamento } from '../data/tipos'
-import { Alerta, Campo, Carregando, Confirmar, ErroCaixa, Folha, Vazio } from '../components/ui'
+import { Alerta, Campo, Carregando, ErroCaixa, Folha, Vazio } from '../components/ui'
 import { baixarContrato } from '../export/acoes'
 import { MODELO_CONTRATO } from '../pdf/clausulas'
 import { dataBR, formatBRL, hoje } from '../lib/format'
@@ -47,6 +47,7 @@ export function ListaContratos() {
 function ContratoFolha({ contrato: c, aoFechar }: { contrato: Contrato; aoFechar: () => void }) {
   const avisar = useAvisar()
   const atualizar = useAtualizarContrato()
+  const atualizarEvento = useAtualizarEvento()
   const [cancelando, setCancelando] = useState(false)
   const [baixando, setBaixando] = useState(false)
   return (
@@ -59,9 +60,24 @@ function ContratoFolha({ contrato: c, aoFechar }: { contrato: Contrato; aoFechar
         <div className="l"><span className="muted">Situação</span><span>{c.cancelado_em ? 'Cancelado' : c.assinado_em ? `Assinado em ${dataBR(c.assinado_em)}` : 'Aguardando assinatura'}</span></div>
       </div>
       {atualizar.isError ? <p className="erro-caixa" role="alert">{mensagemErro(atualizar.error)}</p> : null}
+      {atualizarEvento.isError ? <p className="erro-caixa" role="alert">{mensagemErro(atualizarEvento.error)}</p> : null}
       {cancelando ? (
-        <Confirmar titulo="Cancelar este contrato?" texto="Ele continua guardado no histórico, marcado como cancelado." rotulo="Cancelar contrato" ocupado={atualizar.isPending}
-          aoCancelar={() => setCancelando(false)} aoConfirmar={async () => { await atualizar.mutateAsync({ id: c.id, cancelado_em: new Date().toISOString() }); avisar('Contrato cancelado'); aoFechar() }} />
+        <div className="confirmar" role="alertdialog" aria-label="Cancelar este contrato?">
+          <b>O que você quer cancelar?</b>
+          <span><b>Só o documento:</b> para refazer o contrato (com outro valor ou item). A venda e as parcelas continuam.</span>
+          <span><b>A venda inteira:</b> o cliente desistiu. O contrato fica cancelado e as contas a receber e a pagar ainda em aberto saem do caixa; o que já foi pago continua.</span>
+          <div className="acoes" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-g" onClick={() => setCancelando(false)}>Voltar</button>
+            <button type="button" className="btn btn-s" disabled={atualizar.isPending || atualizarEvento.isPending}
+              onClick={async () => { await atualizar.mutateAsync({ id: c.id, cancelado_em: new Date().toISOString() }); avisar('Contrato cancelado; a venda continua'); aoFechar() }}>Só o documento</button>
+            <button type="button" className="btn btn-d" disabled={atualizar.isPending || atualizarEvento.isPending}
+              onClick={async () => {
+                await atualizar.mutateAsync({ id: c.id, cancelado_em: new Date().toISOString() })
+                await atualizarEvento.mutateAsync({ id: c.evento_id, status: 'cancelado' })
+                avisar('Venda cancelada; as contas em aberto saíram do caixa'); aoFechar()
+              }}>A venda inteira</button>
+          </div>
+        </div>
       ) : (
         <div className="acoes">
           {!c.cancelado_em ? <button type="button" className="btn btn-g" onClick={() => setCancelando(true)}><Trash2 size={18} aria-hidden="true" />Cancelar</button> : null}

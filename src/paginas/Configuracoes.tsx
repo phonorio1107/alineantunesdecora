@@ -179,6 +179,7 @@ function CustosFixos() {
   const [novo, setNovo] = useState<{ descricao: string; valor: string; dia: string; categoria: string; conta: string } | null>(null)
   const [removendo, setRemovendo] = useState<string | null>(null)
   const [erro, setErro] = useState<string | null>(null)
+  const [confirmouOutra, setConfirmouOutra] = useState(false)
   const fixas = f.categorias.filter((c) => c.natureza === 'fixo')
   const salvar = async (e: FormEvent) => {
     e.preventDefault()
@@ -190,6 +191,12 @@ function CustosFixos() {
     if (!valor.success || valor.data <= 0) return setErro('Informe o valor.')
     if (!(dia >= 1 && dia <= 31)) return setErro('O dia vai de 1 a 31.')
     if (!novo.categoria || !novo.conta) return setErro('Escolha a categoria e a conta.')
+    const iguais = f.recorrencias.filter((r) => r.categoria_id === novo.categoria && (r.tipo ?? 'saida') === 'saida')
+    if (iguais.length && !confirmouOutra) {
+      setConfirmouOutra(true)
+      return setErro(`Já existe nesta categoria: ${iguais.map((r) => `${r.descricao} (${formatBRL(Number(r.valor))} todo dia ${r.dia_vencimento})`).join('; ')}. Criar outra soma mais uma despesa todo mês. Se é outra conta mesmo, toque em Salvar de novo.`)
+    }
+    setConfirmouOutra(false)
     await criar.mutateAsync({ descricao: novo.descricao.trim(), valor: valor.data, dia_vencimento: dia, categoria_id: novo.categoria, conta_id: novo.conta })
     setNovo(null)
     avisar('Custo fixo criado; os próximos meses já aparecem previstos')
@@ -219,7 +226,7 @@ function CustosFixos() {
           <div className="duas">
             <Campo id="cf-valor" rotulo="Valor"><input id="cf-valor" inputMode="decimal" placeholder="R$ 0,00" value={novo.valor} onChange={(e) => setNovo({ ...novo, valor: e.target.value })} onBlur={(e) => setNovo({ ...novo, valor: formatarValorDigitado(e.target.value) })} /></Campo>
             <Campo id="cf-dia" rotulo="Dia do vencimento"><input id="cf-dia" type="number" min={1} max={31} value={novo.dia} onChange={(e) => setNovo({ ...novo, dia: e.target.value })} /></Campo>
-            <Campo id="cf-cat" rotulo="Categoria"><select id="cf-cat" value={novo.categoria} onChange={(e) => setNovo({ ...novo, categoria: e.target.value })}>{fixas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Campo>
+            <Campo id="cf-cat" rotulo="Categoria"><select id="cf-cat" value={novo.categoria} onChange={(e) => { setNovo({ ...novo, categoria: e.target.value }); setConfirmouOutra(false); setErro(null) }}>{fixas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Campo>
             <Campo id="cf-conta" rotulo="Conta"><select id="cf-conta" value={novo.conta} onChange={(e) => setNovo({ ...novo, conta: e.target.value })}>{(contas.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Campo>
           </div>
           {erro || criar.isError ? <p className="erro-caixa" role="alert">{erro ?? mensagemErro(criar.error)}</p> : null}

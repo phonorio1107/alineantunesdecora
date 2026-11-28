@@ -612,6 +612,98 @@ begin
   raise notice 'ok  10. Proprietária sem Relatórios e sem gerenciar equipe: usa tudo, não mexe em pessoas; padrão preservado';
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- 11. Cancelar venda leva as contas pendentes (e reativar traz); recorrência apagada não volta;
+--     alterar valor/data deste e dos seguintes (recorrente e parcelado)
+-- ---------------------------------------------------------------------------
+reset role;
+set local role authenticated;
+do $$
+declare
+  a constant uuid := 'eeeeeeee-0000-0000-0000-00000000000a';
+  conta constant uuid := 'aaaaaaaa-0000-0000-0000-00000000000a';
+  v_cat uuid; v_rec uuid; v_ev uuid; v_l uuid; v_grupo uuid := gen_random_uuid(); n int; v numeric; d date;
+  m0 date := date_trunc('month', current_date)::date;
+begin
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+  select id into v_cat from public.categorias where empresa_id = a and natureza = 'fixo' limit 1;
+
+  -- Recorrência: 4 meses gerados; apagar um mês; gerar de novo não traz de volta.
+  insert into public.recorrencias (empresa_id, tipo, descricao, valor, dia_vencimento, categoria_id, conta_id, inicio)
+  values (a, 'saida', 'Aluguel teste', 1000, 10, v_cat, conta, m0) returning id into v_rec;
+  perform public.gerar_recorrencias(a, (m0 + interval '3 months')::date);
+  select count(*) into n from public.lancamentos where recorrencia_id = v_rec and excluido_em is null;
+  if n <> 4 then raise exception 'FALHOU: recorrência gerou % meses, esperado 4', n; end if;
+  update public.lancamentos set excluido_em = now() where recorrencia_id = v_rec and recorrencia_mes = (m0 + interval '1 month')::date;
+  perform public.gerar_recorrencias(a, (m0 + interval '3 months')::date);
+  perform public.gerar_recorrencias(a, (m0 + interval '3 months')::date);
+  select count(*) into n from public.lancamentos where recorrencia_id = v_rec and excluido_em is null;
+  if n <> 3 then raise exception 'FALHOU: mês apagado voltou (% ativos, esperado 3)', n; end if;
+  select count(*) into n from public.lancamentos where recorrencia_id = v_rec;
+  if n <> 4 then raise exception 'FALHOU: geração duplicou meses (% linhas)', n; end if;
+
+  -- Alterar só este mês.
+  select id into v_l from public.lancamentos where recorrencia_id = v_rec and recorrencia_mes = (m0 + interval '2 months')::date;
+  perform public.alterar_lancamento(v_l, 999, (m0 + interval '2 months' + interval '4 days')::date, false);
+  select valor into v from public.recorrencias where id = v_rec;
+  if v <> 1000 then raise exception 'FALHOU: "só este" mudou a recorrência'; end if;
+  -- Alterar este e os próximos: mês 0 → 1.200 no dia 15; meses 2 e 3 acompanham; o apagado fica apagado.
+  select id into v_l from public.lancamentos where recorrencia_id = v_rec and recorrencia_mes = m0;
+  select public.alterar_lancamento(v_l, 1200, m0 + 14, true) into n;
+  if n <> 3 then raise exception 'FALHOU: "e os próximos" alterou % lançamento(s), esperado 3', n; end if;
+  select valor, data_vencimento into v, d from public.lancamentos where recorrencia_id = v_rec and recorrencia_mes = (m0 + interval '3 months')::date;
+  if v <> 1200 or extract(day from d) <> 15 then raise exception 'FALHOU: mês seguinte ficou % em %', v, d; end if;
+  if (select valor from public.recorrencias where id = v_rec) <> 1200 or (select dia_vencimento from public.recorrencias where id = v_rec) <> 15 then
+    raise exception 'FALHOU: a recorrência não ficou com o valor e o dia novos';
+  end if;
+  if exists (select 1 from public.lancamentos where recorrencia_id = v_rec and recorrencia_mes = (m0 + interval '1 month')::date and excluido_em is null) then
+    raise exception 'FALHOU: alterar trouxe de volta o mês apagado';
+  end if;
+  perform public.gerar_recorrencias(a, (m0 + interval '4 months')::date);
+  select valor into v from public.lancamentos where recorrencia_id = v_rec and recorrencia_mes = (m0 + interval '4 months')::date;
+  if v <> 1200 then raise exception 'FALHOU: mês novo gerado com o valor antigo (%)', v; end if;
+
+  -- Parcelado: alterar a 2ª e as seguintes; a 1ª fica.
+  insert into public.lancamentos (empresa_id, tipo, valor, data_vencimento, conta_id, categoria_id, descricao, parcela_grupo, parcela_num, parcela_total)
+  select a, 'saida', 300, (m0 + make_interval(months => i - 1))::date + 4, conta, v_cat, 'Compra (' || i || '/3)', v_grupo, i, 3 from generate_series(1, 3) i;
+  select id into v_l from public.lancamentos where parcela_grupo = v_grupo and parcela_num = 2;
+  perform public.alterar_lancamento(v_l, 350, (m0 + interval '1 month')::date + 19, true);
+  if (select valor from public.lancamentos where parcela_grupo = v_grupo and parcela_num = 1) <> 300
+     or (select valor from public.lancamentos where parcela_grupo = v_grupo and parcela_num = 3) <> 350
+     or extract(day from (select data_vencimento from public.lancamentos where parcela_grupo = v_grupo and parcela_num = 3)) <> 20 then
+    raise exception 'FALHOU: alterar parcelas seguintes';
+  end if;
+
+  -- Cancelar venda: 2 contas pendentes saem, a paga fica; reativar traz de volta. Vale mesmo para a assistente sem financeiro.
+  v_ev := public.criar_evento(a, 'Venda que cancela', 'infantil', 'decoracao', 'cccccccc-0000-0000-0000-00000000000a',
+                              (current_date + 40), 'Louveira', 2000, 30, current_date, conta, null, null, null, false);
+  update public.lancamentos set data_pagamento = current_date where evento_id = v_ev and descricao like 'Entrada%';
+  insert into public.lancamentos (empresa_id, tipo, valor, data_vencimento, conta_id, categoria_id, evento_id, descricao)
+  values (a, 'saida', 150, current_date + 30, conta, v_cat, v_ev, 'Flores');
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a2","role":"authenticated"}', true);
+  update public.eventos set status = 'cancelado' where id = v_ev;
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+  select count(*) into n from public.lancamentos where evento_id = v_ev and excluido_em is null;
+  if n <> 1 then raise exception 'FALHOU: cancelar deixou % conta(s) ativa(s), esperado só a entrada paga', n; end if;
+  select count(*) into n from public.lancamentos where evento_id = v_ev and cancelado_com_evento;
+  if n <> 2 then raise exception 'FALHOU: cancelar marcou % conta(s), esperado 2', n; end if;
+  update public.eventos set status = 'confirmado' where id = v_ev;
+  select count(*) into n from public.lancamentos where evento_id = v_ev and excluido_em is null;
+  if n <> 3 then raise exception 'FALHOU: reativar trouxe % conta(s), esperado 3', n; end if;
+
+  -- Outra empresa não altera nem vê nada disso.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);
+  begin
+    perform public.alterar_lancamento(v_l, 1, current_date, true);
+    raise exception 'FALHOU: outra empresa alterou lançamento da A';
+  exception when insufficient_privilege then null;
+  end;
+  update public.eventos set status = 'cancelado' where id = v_ev;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALHOU: outra empresa cancelou venda da A'; end if;
+  raise notice 'ok 11. Cancelar venda leva as contas pendentes e reativar traz; mês recorrente apagado não volta; alterar este e os seguintes';
+end $$;
+
 reset role;
 \echo 'TESTE DE ISOLAMENTO: TUDO OK'
 rollback;
