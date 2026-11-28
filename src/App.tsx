@@ -63,6 +63,8 @@ function ComEmpresa({ usuarioId }: { usuarioId: string }) {
     papel: v.papel,
     ehProprietaria: v.papel === 'proprietaria',
     veFinanceiro: v.papel === 'proprietaria' || (v.papel === 'assistente' && v.financeiro_liberado),
+    veRelatorios: (v.papel === 'proprietaria' || (v.papel === 'assistente' && v.financeiro_liberado)) && v.relatorios_liberado !== false,
+    gerenciaEquipe: v.papel === 'proprietaria' && v.gerencia_equipe !== false,
   }, [v])
   if (vinculo.isPending) return <Abrindo />
   if (vinculo.isError) return <Aviso titulo="Não foi possível abrir" texto={mensagemErro(vinculo.error)} />
@@ -85,7 +87,7 @@ function ComEmpresa({ usuarioId }: { usuarioId: string }) {
               <Route path="eventos/:id" element={<ParaVenda />} />
               <Route path="contratos" element={<Navigate to="/vendas?aba=contratos" replace />} />
               <Route path="clientes" element={<Clientes />} />
-              <Route path="relatorios" element={fin ? <Relatorios /> : <Navigate to="/" replace />} />
+              <Route path="relatorios" element={valor.veRelatorios ? <Relatorios /> : <Navigate to="/" replace />} />
               <Route path="configuracoes" element={<Configuracoes />} />
               <Route path="mais" element={<Mais />} />
               <Route path="*" element={<NaoEncontrada />} />

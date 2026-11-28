@@ -44,7 +44,7 @@ export function useVinculo(usuarioId: string) {
     queryFn: async () => {
       const r = await supabase
         .from('usuarios_empresas')
-        .select('empresa_id, papel, financeiro_liberado, empresas(*)')
+        .select('empresa_id, papel, financeiro_liberado, relatorios_liberado, gerencia_equipe, empresas(*)')
         .eq('usuario_id', usuarioId)
         .is('excluido_em', null)
         .order('criado_em')

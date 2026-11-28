@@ -12,6 +12,10 @@ export interface ContextoEmpresa {
   papel: Papel
   ehProprietaria: boolean
   veFinanceiro: boolean
+  /** Aba Relatórios: precisa ver o financeiro e não ter sido bloqueada. */
+  veRelatorios: boolean
+  /** Convidar, mudar perfil e remover pessoas. */
+  gerenciaEquipe: boolean
 }
 
 const EmpresaCtx = createContext<ContextoEmpresa | null>(null)

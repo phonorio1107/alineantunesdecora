@@ -7,6 +7,7 @@ type Linha = Record<string, unknown>
 const E = 'e0000000-0000-4000-8000-00000000000a'
 const PROPRIETARIA = 'a0000000-0000-4000-8000-0000000000a1'
 const ASSISTENTE = 'a0000000-0000-4000-8000-0000000000a2'
+const GESTORA = 'a0000000-0000-4000-8000-0000000000a3'
 
 let seq = 0
 const novoId = () => {
@@ -60,8 +61,10 @@ function semear() {
   const t: Record<string, Linha[]> = {}
   t.empresas = [empresa]
   t.usuarios_empresas = [
-    { ...base(), usuario_id: PROPRIETARIA, papel: 'proprietaria', financeiro_liberado: false },
-    { ...base(), usuario_id: ASSISTENTE, papel: 'assistente', financeiro_liberado: false },
+    { ...base(), usuario_id: PROPRIETARIA, papel: 'proprietaria', financeiro_liberado: false, relatorios_liberado: true, gerencia_equipe: true },
+    { ...base(), usuario_id: ASSISTENTE, papel: 'assistente', financeiro_liberado: false, relatorios_liberado: true, gerencia_equipe: true },
+    // Funcionária de confiança: usa tudo, menos Relatórios e a gestão da equipe (entrar com gestora@demo.com).
+    { ...base(), usuario_id: GESTORA, papel: 'proprietaria', financeiro_liberado: false, relatorios_liberado: false, gerencia_equipe: false },
   ]
   const cat = (nome: string, tipo: string, natureza: string, fonte: string | null = null) => ({ ...base(), nome, tipo, natureza, fonte, ativa: true })
   t.categorias = [
@@ -205,13 +208,14 @@ let usuario: string | null = null
 let googleLigado = true
 const vinculo = () => T.usuarios_empresas.find((v) => v.usuario_id === usuario && !v.excluido_em)
 const ehProp = () => vinculo()?.papel === 'proprietaria'
+const gerenciaEq = () => ehProp() && vinculo()?.gerencia_equipe !== false
 const veFin = () => ehProp() || (vinculo()?.papel === 'assistente' && !!vinculo()?.financeiro_liberado)
 const FINANCEIRO = new Set(['contas', 'categorias', 'recorrencias', 'lancamentos', 'fechamentos_mensais', 'saldos_contas'])
 const SO_PROPRIETARIA = new Set(['clientes_documentos', 'contratos', 'registros_atividades'])
 const CADASTROS = new Set(['clientes', 'eventos', 'inscricoes_workshop', 'resultado_eventos', 'compromissos', 'pecas', 'eventos_itens', 'estoque_movimentos', 'estoque_pecas'])
 function pode(tabela: string, escrita: boolean) {
   if (!vinculo()) return false
-  if (tabela === 'usuarios_empresas') return !escrita || ehProp()
+  if (tabela === 'usuarios_empresas') return !escrita || gerenciaEq()
   if (tabela === 'empresas') return !escrita || ehProp()
   if (SO_PROPRIETARIA.has(tabela)) return ehProp()
   if (FINANCEIRO.has(tabela)) return veFin()
@@ -469,7 +473,7 @@ const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\
 // Verificação em duas etapas simulada: o código certo é sempre 123456. Só a proprietária pode ligar (como no sistema real, qualquer um pode; aqui basta um).
 let fatoresDemo: { id: string; factor_type: string; status: string; friendly_name: string; created_at: string; updated_at: string }[] = []
 function sessaoPara(email: string, aal: 'aal1' | 'aal2' = 'aal1') {
-  const id = /assist/i.test(email) ? ASSISTENTE : PROPRIETARIA
+  const id = /assist/i.test(email) ? ASSISTENTE : /gestora/i.test(email) ? GESTORA : PROPRIETARIA
   usuario = aal === 'aal2' || fatoresDemo.every((f) => f.status !== 'verified') ? id : null // com duas etapas ligadas, só abre depois do código
   const exp = Math.floor(Date.now() / 1000) + 3600 * 12
   const user = { id, aud: 'authenticated', role: 'authenticated', email, app_metadata: { provider: 'email' }, user_metadata: {}, created_at: '2026-10-01T00:00:00Z', factors: fatoresDemo }

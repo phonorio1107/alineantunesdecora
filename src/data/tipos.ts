@@ -50,6 +50,10 @@ export interface Vinculo {
   empresa_id: string
   papel: Papel
   financeiro_liberado: boolean
+  /** Vê a aba Relatórios. Padrão: sim. */
+  relatorios_liberado: boolean
+  /** Convida, muda perfil e remove pessoas. Padrão: sim (só vale para proprietária). */
+  gerencia_equipe: boolean
   empresas: Empresa
 }
 

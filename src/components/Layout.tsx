@@ -45,7 +45,7 @@ function Confete() {
 }
 
 export default function Layout() {
-  const { empresaId, veFinanceiro } = useEmpresa()
+  const { empresaId, veFinanceiro, veRelatorios } = useEmpresa()
   const { abrir } = useFolhas()
   const qc = useQueryClient()
   const { pathname } = useLocation()
@@ -64,7 +64,7 @@ export default function Layout() {
     ...(veFinanceiro ? [{ para: '/lancamentos', nome: 'Lançamentos', Icone: List }] : []),
     { para: '/clientes', nome: 'Clientes', Icone: Users },
     { para: '/estoque', nome: 'Estoque', Icone: Boxes },
-    ...(veFinanceiro ? [{ para: '/relatorios', nome: 'Relatórios', Icone: ChartColumn }] : []),
+    ...(veRelatorios ? [{ para: '/relatorios', nome: 'Relatórios', Icone: ChartColumn }] : []),
     { para: '/configuracoes', nome: 'Configurações', Icone: SlidersHorizontal },
   ]
 

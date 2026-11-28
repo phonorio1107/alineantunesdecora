@@ -556,6 +556,62 @@ begin
   raise notice 'ok  9. Saldo no cartão de crédito com vezes e juros, fora do lucro; Pix como antes; isolado';
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- 10. Acesso sob medida: proprietária sem Relatórios e sem gerenciar a equipe (a funcionária de confiança)
+-- ---------------------------------------------------------------------------
+reset role;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000a4', 'gestora-a@teste.local');
+insert into public.usuarios_empresas (empresa_id, usuario_id, papel, relatorios_liberado, gerencia_equipe)
+values ('eeeeeeee-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000a4', 'proprietaria', false, false);
+set local role authenticated;
+do $$
+declare
+  a constant uuid := 'eeeeeeee-0000-0000-0000-00000000000a';
+  n int;
+begin
+  -- Padrão: quem já existia continua com tudo.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+  if not (select relatorios_liberado and gerencia_equipe from public.usuarios_empresas where usuario_id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FALHOU: proprietária antiga perdeu acesso';
+  end if;
+  if not privado.gerencia_equipe(a) then raise exception 'FALHOU: proprietária não gerencia a equipe'; end if;
+  update public.usuarios_empresas set relatorios_liberado = false where usuario_id = '00000000-0000-0000-0000-0000000000a2';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FALHOU: proprietária não consegue esconder Relatórios de alguém'; end if;
+  update public.usuarios_empresas set relatorios_liberado = true where usuario_id = '00000000-0000-0000-0000-0000000000a2';
+
+  -- A funcionária de confiança: usa o sistema como proprietária...
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a4","role":"authenticated"}', true);
+  select count(*) into n from public.lancamentos where empresa_id = a;
+  if n = 0 then raise exception 'FALHOU: funcionária não vê os lançamentos'; end if;
+  if not privado.ve_financeiro(a) or not privado.tem_papel(a, '{proprietaria}') then raise exception 'FALHOU: funcionária sem financeiro/contratos'; end if;
+  -- ...mas não mexe na equipe: nem convida, nem muda perfil, nem remove, nem se promove.
+  if privado.gerencia_equipe(a) then raise exception 'FALHOU: funcionária gerencia a equipe'; end if;
+  begin
+    insert into public.usuarios_empresas (empresa_id, usuario_id, papel) values (a, '00000000-0000-0000-0000-0000000000a3', 'assistente');
+    raise exception 'FALHOU: funcionária convidou alguém';
+  exception when insufficient_privilege or unique_violation then null;
+  end;
+  update public.usuarios_empresas set papel = 'freelancer' where usuario_id = '00000000-0000-0000-0000-0000000000a1';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALHOU: funcionária rebaixou a proprietária'; end if;
+  update public.usuarios_empresas set relatorios_liberado = true, gerencia_equipe = true where usuario_id = '00000000-0000-0000-0000-0000000000a4';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALHOU: funcionária devolveu os acessos a si mesma'; end if;
+  delete from public.usuarios_empresas where usuario_id = '00000000-0000-0000-0000-0000000000a1';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALHOU: funcionária removeu a proprietária'; end if;
+  -- Ela ainda enxerga a própria linha e a lista da equipe.
+  select count(*) into n from public.usuarios_empresas where empresa_id = a;
+  if n < 4 then raise exception 'FALHOU: funcionária não vê a lista da equipe (%)', n; end if;
+  -- A outra empresa não ganha nada com isso.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);
+  update public.usuarios_empresas set relatorios_liberado = false where empresa_id = a;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALHOU: outra empresa mudou acessos da A'; end if;
+  raise notice 'ok  10. Proprietária sem Relatórios e sem gerenciar equipe: usa tudo, não mexe em pessoas; padrão preservado';
+end $$;
+
 reset role;
 \echo 'TESTE DE ISOLAMENTO: TUDO OK'
 rollback;

@@ -15,7 +15,7 @@ import { formatarValorDigitado, mascaraCNPJ } from '../lib/mascaras'
 import { mensagemErro } from '../lib/erros'
 
 export default function Configuracoes() {
-  const { veFinanceiro, ehProprietaria } = useEmpresa()
+  const { veFinanceiro, ehProprietaria, gerenciaEquipe } = useEmpresa()
   return (
     <>
       <div className="cabecalho"><div><h1>Configurações</h1><p className="muted">Dados da empresa, contas, custos fixos e as metas que alimentam o painel.</p></div></div>
@@ -25,7 +25,7 @@ export default function Configuracoes() {
         {veFinanceiro ? <Contas /> : null}
         {veFinanceiro ? <CustosFixos /> : null}
         {veFinanceiro ? <Categorias /> : null}
-        {ehProprietaria ? <Equipe /> : null}
+        {gerenciaEquipe ? <Equipe /> : null}
         <Aparencia />
         <MinhaConta />
         <DuasEtapas />
