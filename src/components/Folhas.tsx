@@ -353,7 +353,7 @@ function LancamentoFolha({ id, aoFechar }: { id: string; aoFechar: () => void })
 // Novo orçamento (ou venda já fechada, ou turma de workshop)
 // ---------------------------------------------------------------------------
 export const FONTES = [['decoracao', 'Decoração'], ['assessoria', 'Assessoria'], ['workshop', 'Workshop']] as const
-const TIPOS = [['infantil', 'Festa infantil'], ['casamento', 'Casamento'], ['quinze_anos', '15 anos'], ['cha', 'Chá'], ['batizado', 'Batizado'], ['corporativo', 'Corporativo'], ['outro', 'Outro']] as const
+const TIPOS = [['infantil', 'Festa infantil'], ['casamento', 'Casamento'], ['quinze_anos', '15 anos'], ['cha', 'Chá'], ['batizado', 'Batizado'], ['corporativo', 'Corporativo'], ['festa', 'Festa'], ['natalina', 'Natalina'], ['outro', 'Outro']] as const
 
 function NovoEventoFolha({ aoFechar }: { aoFechar: () => void }) {
   const { empresaId, empresa, veFinanceiro } = useEmpresa()

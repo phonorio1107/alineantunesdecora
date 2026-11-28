@@ -2,7 +2,7 @@
 
 export type Papel = 'proprietaria' | 'assistente' | 'freelancer'
 export type OrigemCliente = 'instagram' | 'indicacao' | 'whatsapp' | 'site' | 'outra'
-export type TipoEvento = 'infantil' | 'casamento' | 'quinze_anos' | 'cha' | 'batizado' | 'corporativo' | 'workshop' | 'outro'
+export type TipoEvento = 'infantil' | 'casamento' | 'quinze_anos' | 'cha' | 'batizado' | 'corporativo' | 'festa' | 'natalina' | 'workshop' | 'outro'
 export type FonteReceita = 'decoracao' | 'assessoria' | 'workshop'
 /** "orcamento": venda ainda não fechada (sem parcelas, sem baixa no estoque). */
 export type StatusEvento = 'orcamento' | 'confirmado' | 'realizado' | 'cancelado'

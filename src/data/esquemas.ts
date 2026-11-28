@@ -138,7 +138,7 @@ const valorOpcional = valorEmReais.refine((v) => v >= 0, 'O valor não pode ser 
 export const esquemaEvento = z
   .object({
     titulo: z.string().trim().min(3, 'Dê um nome ao evento.').max(120),
-    tipo: z.enum(['infantil', 'casamento', 'quinze_anos', 'cha', 'batizado', 'corporativo', 'workshop', 'outro']),
+    tipo: z.enum(['infantil', 'casamento', 'quinze_anos', 'cha', 'batizado', 'corporativo', 'festa', 'natalina', 'workshop', 'outro']),
     areas: z.array(z.enum(AREAS)).min(1, 'Escolha ao menos uma área.'),
     fechado: z.boolean(),
     cliente_id: z.uuid().nullable(),
