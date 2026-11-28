@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Check, FileSignature, Handshake, Plus, Receipt } from 'lucide-react'
+import { ArrowLeft, Check, Download, FileSignature, Handshake, Plus, Receipt } from 'lucide-react'
 import { useAvisar, useEmpresa, useFolhas } from '../app/contexto'
 import {
+  useContratos,
   buscarDocumento, useAtualizarEvento, useCategorias, useClientes, useContas, useCriarInscricao, useEventos, useFecharOrcamento, useInscricoes,
   useItens, useMarcarPago, usePagarInscricao, useResultadosEventos,
 } from '../data/consultas'
@@ -11,7 +12,7 @@ import { esquemaInscricao, valorEmReais } from '../data/esquemas'
 import { LinhaLancamento, Situacao } from '../components/LinhaLancamento'
 import { Campo, Carregando, Confirmar, ErroCaixa, Exportar, Folha, Vazio } from '../components/ui'
 import { Conferencia, ItensVenda } from '../components/ItensVenda'
-import { baixarPdfEvento, baixarRecibo } from '../export/acoes'
+import { baixarContrato, baixarPdfEvento, baixarRecibo } from '../export/acoes'
 import { areasDe, areasSomam, cartaoComJuros, lucroEvento, parcelasSugeridas, totalItens } from '../lib/calculos'
 import { addDias, dataBR, formatBRL, formatBRL0, formatPct, formatTelefone, hoje, MESES } from '../lib/format'
 import { mensagemErro, verificar } from '../lib/erros'
@@ -94,6 +95,8 @@ export function EventoDetalhe() {
   const [emitindo, setEmitindo] = useState(false)
   const [desistindo, setDesistindo] = useState(false)
   const [cancelandoVenda, setCancelandoVenda] = useState(false)
+  const contratos = useContratos(empresaId, ehProprietaria)
+  const [baixandoContrato, setBaixandoContrato] = useState(false)
   // Lançamentos do evento: busca direta (o evento pode estar fora do período carregado no painel).
   const lancs = useQuery({
     queryKey: ['lancamentos', empresaId, 'evento', id],
@@ -153,9 +156,21 @@ export function EventoDetalhe() {
                   await baixarPdfEvento({ empresa, evento: ev, clienteNome: cliente?.nome ?? null, lancamentos: lista, nomeCategoria: nomeCat, resultado: res, inscricoes: insc })
                 } }]} />
               ) : null}
-              {ehProprietaria && !ws && ev.status !== 'cancelado' ? (
-                <button type="button" className="btn btn-s" onClick={() => setEmitindo(true)}><FileSignature size={18} aria-hidden="true" />Gerar contrato</button>
-              ) : null}
+              {ehProprietaria && !ws && ev.status !== 'cancelado' ? (() => {
+                // Já tem contrato valendo: baixar o mesmo (sem criar versão). Versão nova só se mudou algo.
+                const atual = (contratos.data ?? []).filter((c) => c.evento_id === ev.id && !c.cancelado_em).sort((a, b) => b.versao - a.versao)[0]
+                return atual ? (
+                  <>
+                    <button type="button" className="btn btn-s" disabled={baixandoContrato}
+                      onClick={async () => { setBaixandoContrato(true); try { await baixarContrato(atual) } finally { setBaixandoContrato(false) } }}>
+                      <Download size={18} aria-hidden="true" />{baixandoContrato ? 'Baixando…' : `Baixar contrato V.${atual.versao}`}
+                    </button>
+                    <button type="button" className="btn btn-g" onClick={() => setEmitindo(true)}>Nova versão</button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-s" onClick={() => setEmitindo(true)}><FileSignature size={18} aria-hidden="true" />Gerar contrato</button>
+                )
+              })() : null}
               {veFinanceiro ? <button type="button" className="btn btn-p" onClick={() => abrir({ tipo: 'lancar', lancamentoTipo: 'saida', eventoId: ev.id })}><Plus size={20} aria-hidden="true" />Lançar custo</button> : null}
             </>
           )}

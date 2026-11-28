@@ -138,8 +138,11 @@ function Eventos({ eventos }: { eventos: Evento[] }) {
   const { empresaId } = useEmpresa()
   const resultados = useResultadosEventos(empresaId)
   const [quais, setQuais] = useState<'proximos' | 'realizados'>('proximos')
+  const [ocultar, setOcultar] = useState(true)
   const vendidos = eventos.filter((e) => e.status !== 'orcamento' && !(e.status === 'cancelado' && !e.fechado_em))
+  const canceladas = vendidos.filter((e) => e.status === 'cancelado' && (quais === 'proximos' ? e.data_evento >= hoje() : e.data_evento < hoje())).length
   const lista = vendidos
+    .filter((e) => !ocultar || e.status !== 'cancelado')
     .filter((e) => (quais === 'proximos' ? e.data_evento >= hoje() : e.data_evento < hoje()))
     .sort((a, b) => (quais === 'proximos' ? a.data_evento.localeCompare(b.data_evento) : b.data_evento.localeCompare(a.data_evento)))
   return (
@@ -148,6 +151,12 @@ function Eventos({ eventos }: { eventos: Evento[] }) {
         <button role="tab" type="button" aria-selected={quais === 'proximos'} onClick={() => setQuais('proximos')}>Próximos</button>
         <button role="tab" type="button" aria-selected={quais === 'realizados'} onClick={() => setQuais('realizados')}>Realizados</button>
       </div>
+      {canceladas ? (
+        <label className="chave" style={{ margin: 0 }}>
+          <span>Ocultar canceladas ({canceladas})</span>
+          <input type="checkbox" checked={ocultar} onChange={(e) => setOcultar(e.target.checked)} />
+        </label>
+      ) : null}
       {lista.length
         ? <div className="grade-eventos">{lista.map((e) => <CartaoEvento key={e.id} evento={e} resultado={resultados.data?.find((r) => r.evento_id === e.id)} />)}</div>
         : <Vazio titulo={quais === 'proximos' ? 'Nenhum evento marcado.' : 'Nenhum evento realizado ainda.'} texto="Entrada, saída, logística e custos de cada evento ficam aqui." />}
