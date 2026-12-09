@@ -5,7 +5,7 @@ import type { MesFluxo, ResumoMes } from '../lib/calculos'
 import { lucroEvento, partesPorArea } from '../lib/calculos'
 import { dataBR, formatTelefone, mascararDoc, nomeMes } from '../lib/format'
 import { FORMA_NOME, type ResultadoEvento } from '../data/tipos'
-import { baixarArquivo, gerarCSV, gerarExcel, nomeArquivo, type Aba } from './planilha'
+import { baixarArquivo, compartilharArquivo, gerarCSV, gerarExcel, nomeArquivo, type Aba } from './planilha'
 
 const nomeEmpresa = (e: Partial<Empresa>) => e.nome ?? 'Aline Antunes Decora'
 const FONTE = { decoracao: 'Decoração', assessoria: 'Assessoria', workshop: 'Workshop' } as const
@@ -204,4 +204,14 @@ export async function baixarRecibo(p: { empresa: Partial<Empresa>; lancamento: L
 export async function baixarContrato(c: Pick<Contrato, 'numero' | 'versao'> & { dados: DadosContrato }) {
   const m = await pdfs()
   baixarArquivo(await m.pdfContrato(c), nomeArquivo(`contrato-${c.numero.replace('/', '-')}-v${c.versao}-${c.dados.cliente.nome}`, 'pdf'))
+}
+
+/** Orçamento em PDF: baixar, ou mandar direto pelo "compartilhar" do celular (WhatsApp). */
+export async function gerarOrcamento(d: Parameters<Awaited<ReturnType<typeof pdfs>>['pdfOrcamento']>[0]['d'], modo: 'baixar' | 'enviar') {
+  const m = await pdfs()
+  const blob = await m.pdfOrcamento({ d })
+  const nome = nomeArquivo(`orcamento-${d.evento.titulo}`, 'pdf')
+  if (modo === 'baixar') { baixarArquivo(blob, nome); return 'baixado' as const }
+  const primeiro = d.cliente?.nome.trim().split(/\s+/)[0]
+  return compartilharArquivo(blob, nome, `${primeiro ? `Olá, ${primeiro}! ` : ''}Segue o orçamento de ${d.evento.titulo}, com muito carinho. Qualquer dúvida, é só chamar!`)
 }

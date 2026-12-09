@@ -37,6 +37,25 @@ export function baixarArquivo(conteudo: Blob, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
+/**
+ * Abre o "compartilhar" do celular com o arquivo (WhatsApp, e-mail…). Onde o navegador não deixa
+ * compartilhar arquivo (computador, navegadores antigos), baixa o arquivo. Devolve como terminou.
+ */
+export async function compartilharArquivo(conteudo: Blob, nome: string, texto: string): Promise<'compartilhado' | 'cancelado' | 'baixado'> {
+  const arquivo = new File([conteudo], nome, { type: conteudo.type || 'application/pdf' })
+  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean }
+  if (import.meta.env.MODE !== 'demo' && nav.share && nav.canShare?.({ files: [arquivo] })) {
+    try {
+      await nav.share({ files: [arquivo], text: texto })
+      return 'compartilhado'
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return 'cancelado'
+    }
+  }
+  baixarArquivo(conteudo, nome)
+  return 'baixado'
+}
+
 export const nomeArquivo = (base: string, ext: string) =>
   `${base.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}.${ext}`
 

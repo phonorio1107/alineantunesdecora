@@ -180,6 +180,79 @@ export function ContratoPdf({ numero, versao, dados }: { numero: string; versao:
 // ---------------------------------------------------------------------------
 // Recibo
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Orçamento (proposta para a cliente, antes de fechar)
+// ---------------------------------------------------------------------------
+export interface DadosOrcamento {
+  empresa: Partial<Empresa>
+  cliente: { nome: string; telefone: string | null } | null
+  evento: { titulo: string; data_evento: string; local_nome: string | null; cidade: string | null; areas: string[] }
+  itens: ItemContrato[]
+  total: number
+  emitido_em: string
+  /** Até quando vale: 10 dias, ou a véspera do evento se ele vier antes. */
+  valido_ate: string
+  validade_dias: number
+  observacoes?: string | null
+}
+
+export function OrcamentoPdf({ d }: { d: DadosOrcamento }) {
+  const e = d.empresa
+  const pecas = d.itens.filter((i) => i.tipo === 'peca')
+  const servicos = d.itens.filter((i) => i.tipo !== 'peca')
+  const validade = dataBR(d.valido_ate)
+  const diasValidade = Math.round((new Date(`${d.valido_ate}T12:00:00`).getTime() - new Date(`${d.emitido_em}T12:00:00`).getTime()) / 86_400_000)
+  const primeiroNome = d.cliente?.nome.trim().split(/\s+/)[0]
+  const entrada = Number(e.entrada_percentual ?? 30)
+  const dias = Number(e.dias_saldo_antes_evento ?? 5)
+  const condicoes = [
+    `Entrada de ${entrada.toLocaleString('pt-BR')}% para reservar a data${d.total ? ` (${formatBRL(Math.round(d.total * entrada) / 100)})` : ''}.`,
+    `Saldo por Pix ou transferência até ${dias} dias antes do evento.`,
+    'Cartão de crédito em até 10x, com os juros da operadora por conta do cliente.',
+  ]
+  return (
+    <Documento titulo={`Orçamento · ${d.evento.titulo}`} rodape={`${e.nome ?? 'Aline Antunes Decora'} · Orçamento válido até ${validade}`}>
+      <Cabecalho empresa={e} tipo="Orçamento" data={`Emitido em ${dataBR(d.emitido_em)}`} />
+      <Titulo eyebrow="Orçamento" titulo={d.evento.titulo}
+        sub={primeiroNome ? `Olá, ${primeiroNome}! Que alegria poder fazer parte desse momento. Preparamos esta proposta com muito carinho.` : 'Que alegria poder fazer parte desse momento. Preparamos esta proposta com muito carinho.'} />
+
+      <Secao titulo="Seu evento">
+        <View style={s.grade}>
+          <Campo rotulo="Cliente" valor={d.cliente?.nome ?? '—'} />
+          <Campo rotulo="Data do evento" valor={dataBR(d.evento.data_evento)} />
+          <Campo rotulo="Local" valor={[d.evento.local_nome, d.evento.cidade].filter(Boolean).join(' · ') || 'A combinar'} />
+          <Campo rotulo="Serviços" valor={d.evento.areas.join(' + ')} />
+        </View>
+      </Secao>
+
+      {d.observacoes ? (
+        <Secao titulo="Sobre a proposta">
+          <Text style={{ fontSize: 8.6, lineHeight: 1.5 }}>{d.observacoes}</Text>
+        </Secao>
+      ) : null}
+
+      {pecas.length ? (
+        <Secao titulo="Peças">
+          <TabelaItens itens={pecas} total={['Total das peças', null, null, totalDe(pecas) ? formatBRL(totalDe(pecas)) : 'Incluso']} />
+        </Secao>
+      ) : null}
+      <Secao titulo={pecas.length ? 'Serviços' : 'O que está incluído'}>
+        {servicos.length ? <TabelaItens itens={servicos} total={[pecas.length ? 'Total dos serviços' : 'Total', null, null, formatBRL(totalDe(servicos))]} /> : <Text style={{ fontSize: 8.4, color: cor.cinza }}>Nenhum serviço à parte.</Text>}
+        <View style={[s.totalLinha, { marginTop: 8 }]} wrap={false}>
+          <Text style={[s.td, s.b, { width: '81%' }]}>Valor total</Text>
+          <Text style={[s.td, s.b, s.num, { width: '19%' }]}>{formatBRL(d.total)}</Text>
+        </View>
+      </Secao>
+
+      <Secao titulo="Condições">
+        {condicoes.map((c) => <Text key={c} style={{ fontSize: 8.6, marginBottom: 3 }}>• {c}</Text>)}
+        <Text style={{ fontSize: 8.6, marginTop: 6 }}><Text style={s.b}>Validade: </Text>{diasValidade >= d.validade_dias ? `${d.validade_dias} dias, até ${validade}` : `até ${validade}, véspera do evento`}. Depois disso, os valores podem mudar e a data não fica reservada.</Text>
+        <Text style={{ fontSize: 8.6, marginTop: 6 }}>Para confirmar, é só responder esta mensagem. Depois enviamos o contrato para assinatura.</Text>
+      </Secao>
+    </Documento>
+  )
+}
+
 export interface DadosRecibo {
   numero: string
   valor: number

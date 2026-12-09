@@ -1,18 +1,18 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Check, Download, FileSignature, Handshake, Plus, Receipt } from 'lucide-react'
+import { ArrowLeft, Check, Download, FileSignature, FileText, Handshake, Plus, Receipt, Send } from 'lucide-react'
 import { useAvisar, useEmpresa, useFolhas } from '../app/contexto'
 import {
   useContratos,
   buscarDocumento, useAtualizarEvento, useCategorias, useClientes, useContas, useCriarInscricao, useEventos, useFecharOrcamento, useInscricoes,
   useItens, useMarcarPago, usePagarInscricao, useResultadosEventos,
 } from '../data/consultas'
-import type { Areas, Evento, FonteReceita, Lancamento, ResultadoEvento, StatusEvento } from '../data/tipos'
+import type { Areas, DadosContrato, Evento, FonteReceita, Lancamento, ResultadoEvento, StatusEvento } from '../data/tipos'
 import { esquemaInscricao, valorEmReais } from '../data/esquemas'
 import { LinhaLancamento, Situacao } from '../components/LinhaLancamento'
 import { Campo, Carregando, Confirmar, ErroCaixa, Exportar, Folha, Vazio } from '../components/ui'
 import { Conferencia, ItensVenda } from '../components/ItensVenda'
-import { baixarContrato, baixarPdfEvento, baixarRecibo } from '../export/acoes'
+import { baixarContrato, baixarPdfEvento, baixarRecibo, gerarOrcamento } from '../export/acoes'
 import { areasDe, areasSomam, cartaoComJuros, lucroEvento, parcelasSugeridas, totalItens } from '../lib/calculos'
 import { addDias, dataBR, formatBRL, formatBRL0, formatPct, formatTelefone, hoje, MESES } from '../lib/format'
 import { mensagemErro, verificar } from '../lib/erros'
@@ -95,6 +95,7 @@ export function EventoDetalhe() {
   const [emitindo, setEmitindo] = useState(false)
   const [desistindo, setDesistindo] = useState(false)
   const [cancelandoVenda, setCancelandoVenda] = useState(false)
+  const [orcamentoPdf, setOrcamentoPdf] = useState(false)
   const contratos = useContratos(empresaId, ehProprietaria)
   const [baixandoContrato, setBaixandoContrato] = useState(false)
   // Lançamentos do evento: busca direta (o evento pode estar fora do período carregado no painel).
@@ -146,6 +147,7 @@ export function EventoDetalhe() {
           {orc ? (
             <>
               <button type="button" className="btn btn-g" onClick={() => setDesistindo(true)}>Não fechou</button>
+              <button type="button" className="btn btn-s" onClick={() => setOrcamentoPdf(true)}><FileText size={18} aria-hidden="true" />Orçamento em PDF</button>
               <button type="button" className="btn btn-p" onClick={() => setFechando(true)}><Handshake size={20} aria-hidden="true" />Fechar venda</button>
             </>
           ) : (
@@ -260,8 +262,73 @@ export function EventoDetalhe() {
       {!ws ? <Conferencia evento={ev} /> : null}
       <Logistica evento={ev} />
       {fechando ? <FecharFolha evento={ev} aoFechar={() => setFechando(false)} /> : null}
+      {orcamentoPdf ? <OrcamentoFolha evento={ev} clienteNome={cliente?.nome ?? null} clienteTelefone={cliente?.telefone ?? null} aoFechar={() => setOrcamentoPdf(false)} /> : null}
       {emitindo ? <EmitirFolha eventoInicial={ev.id} aoFechar={() => setEmitindo(false)} /> : null}
     </>
+  )
+}
+
+/** Orçamento em PDF com a marca: baixar ou mandar direto para a cliente (WhatsApp) pelo compartilhar do celular. */
+function OrcamentoFolha({ evento: ev, clienteNome, clienteTelefone, aoFechar }: { evento: Evento; clienteNome: string | null; clienteTelefone: string | null; aoFechar: () => void }) {
+  const { empresa } = useEmpresa()
+  const avisar = useAvisar()
+  const itens = useItens(ev.id)
+  const [comRascunho, setComRascunho] = useState(false)
+  const [gerando, setGerando] = useState<null | 'baixar' | 'enviar'>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const VALIDADE = 10
+  const lista = [...(itens.data ?? [])].sort((a, b) => (a.tipo === b.tipo ? a.ordem - b.ordem : a.tipo === 'peca' ? -1 : 1))
+  const linhas: DadosContrato['itens'] = lista.length
+    ? lista.map((i) => ({ codigo: '', descricao: i.descricao, quantidade: Number(i.quantidade), valor_unitario: Number(i.valor_unitario), tipo: i.tipo }))
+    : areasDe(ev).map((a) => ({ codigo: '', descricao: FONTE_NOME[a], quantidade: 1, valor_unitario: Number(ev.areas?.[a] ?? 0) || (areasDe(ev).length === 1 ? Number(ev.valor_fechado) : 0), tipo: 'servico' as const }))
+  const somaItens = linhas.reduce((t, i) => t + i.quantidade * i.valor_unitario, 0)
+  const total = somaItens > 0 ? somaItens : Number(ev.valor_fechado)
+  // 10 dias, mas nunca depois da véspera do evento (e nunca antes de hoje).
+  const vespera = addDias(ev.data_evento, -1)
+  const validoAte = [addDias(hoje(), VALIDADE), vespera < hoje() ? hoje() : vespera].sort()[0]
+  const semValor = !(total > 0)
+  const gerar = async (modo: 'baixar' | 'enviar') => {
+    setErro(null); setGerando(modo)
+    try {
+      const r = await gerarOrcamento({
+        empresa, cliente: clienteNome ? { nome: clienteNome, telefone: clienteTelefone } : null,
+        evento: { titulo: ev.titulo, data_evento: ev.data_evento, local_nome: ev.local_nome, cidade: ev.cidade, areas: areasDe(ev).map((a) => FONTE_NOME[a]) },
+        itens: linhas, total, emitido_em: hoje(), valido_ate: validoAte, validade_dias: VALIDADE,
+        observacoes: comRascunho ? ev.observacoes : null,
+      }, modo)
+      if (r === 'cancelado') return
+      avisar(r === 'compartilhado' ? 'Orçamento enviado' : 'Orçamento baixado. Anexe o PDF na conversa com a cliente.')
+      aoFechar()
+    } catch (e) {
+      setErro(mensagemErro(e))
+    } finally {
+      setGerando(null)
+    }
+  }
+  return (
+    <Folha titulo="Orçamento em PDF" aoFechar={aoFechar}>
+      <p className="muted">Sai com a marca, os itens, o total, as condições de pagamento e a validade de {VALIDADE} dias.</p>
+      {itens.isPending ? <Carregando /> : (
+        <div className="previa">
+          <b>{ev.titulo}</b>
+          <span>{clienteNome ?? 'Sem cliente'} · {dataBR(ev.data_evento)}</span>
+          <span className="num">{lista.length ? `${lista.length} ${lista.length === 1 ? 'item' : 'itens'} · ` : ''}Total {formatBRL(total)}</span>
+          <span className="num">Válido até {dataBR(validoAte)}</span>
+          {semValor ? <span style={{ color: 'var(--bad)', fontWeight: 600 }}>Sem valor ainda: adicione os itens com preço ou o valor estimado antes de enviar.</span> : null}
+        </div>
+      )}
+      {ev.observacoes ? (
+        <label className="chave">
+          <span>Incluir as anotações do rascunho <span className="muted">(a cliente vai ler)</span></span>
+          <input type="checkbox" checked={comRascunho} onChange={(e) => setComRascunho(e.target.checked)} />
+        </label>
+      ) : null}
+      {erro ? <p className="erro-caixa" role="alert">{erro}</p> : null}
+      <div className="acoes">
+        <button type="button" className="btn btn-s" disabled={!!gerando || itens.isPending} onClick={() => gerar('baixar')}><Download size={18} aria-hidden="true" />{gerando === 'baixar' ? 'Gerando…' : 'Baixar PDF'}</button>
+        <button type="button" className="btn btn-p" disabled={!!gerando || itens.isPending} onClick={() => gerar('enviar')}><Send size={18} aria-hidden="true" />{gerando === 'enviar' ? 'Gerando…' : 'Enviar para a cliente'}</button>
+      </div>
+    </Folha>
   )
 }
 
