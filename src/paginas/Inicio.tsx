@@ -101,7 +101,7 @@ function ConviteVazio() {
       <div className="convite-corpo">
         <h2 className="convite-titulo">Nenhum evento marcado por enquanto.</h2>
         <p className="convite-cliente">Quando fechar a próxima, ela aparece aqui com a contagem dos dias.</p>
-        <button type="button" className="btn btn-p" onClick={() => abrir({ tipo: 'novo-evento' })}><Plus size={18} aria-hidden="true" />Novo orçamento</button>
+        <button type="button" className="btn btn-s" onClick={() => abrir({ tipo: 'novo-evento' })}><Plus size={18} aria-hidden="true" />Novo orçamento</button>
       </div>
     </article>
   )
