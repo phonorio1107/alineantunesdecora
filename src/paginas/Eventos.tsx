@@ -273,7 +273,7 @@ function OrcamentoFolha({ evento: ev, clienteNome, clienteTelefone, aoFechar }: 
   const { empresa } = useEmpresa()
   const avisar = useAvisar()
   const itens = useItens(ev.id)
-  const [comRascunho, setComRascunho] = useState(true)
+  const [comRascunho, setComRascunho] = useState(false)
   const [gerando, setGerando] = useState<null | 'baixar' | 'enviar'>(null)
   const [erro, setErro] = useState<string | null>(null)
   const VALIDADE = 10
