@@ -225,11 +225,18 @@ export function OrcamentoPdf({ d }: { d: DadosOrcamento }) {
         </View>
       </Secao>
 
-      {d.observacoes ? (
-        <Secao titulo="Sobre a proposta">
-          <Text style={{ fontSize: 8.6, lineHeight: 1.5 }}>{d.observacoes}</Text>
-        </Secao>
-      ) : null}
+      {d.observacoes ? (() => {
+        // Rascunho escrito como lista ("bolo; 2 suportes; …" ou uma por linha) vira itens com marcador.
+        const partes = d.observacoes.split(/;|\n/).map((x) => x.trim().replace(/\.$/, '')).filter(Boolean)
+        const lista = partes.length > 1
+        return (
+          <Secao titulo="O que a proposta inclui">
+            {lista
+              ? partes.map((x, i) => <Text key={i} style={{ fontSize: 8.6, lineHeight: 1.5, marginBottom: 2 }}>• {x.charAt(0).toUpperCase() + x.slice(1)}</Text>)
+              : <Text style={{ fontSize: 8.6, lineHeight: 1.5 }}>{d.observacoes}</Text>}
+          </Secao>
+        )
+      })() : null}
 
       {pecas.length ? (
         <Secao titulo="Peças">
