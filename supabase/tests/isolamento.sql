@@ -704,6 +704,76 @@ begin
   raise notice 'ok 11. Cancelar venda leva as contas pendentes e reativar traz; mês recorrente apagado não volta; alterar este e os seguintes';
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- 12. Fotos das peças: bucket privado; só proprietária e assistente da empresa veem e enviam
+-- ---------------------------------------------------------------------------
+reset role;
+set local role authenticated;
+do $$
+declare
+  a constant uuid := 'eeeeeeee-0000-0000-0000-00000000000a';
+  b constant uuid := 'eeeeeeee-0000-0000-0000-00000000000b';
+  v_peca uuid; v_nome text; n int;
+begin
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+  insert into public.pecas (empresa_id, codigo, nome) values (a, 'F1', 'Painel redondo') returning id into v_peca;
+  v_nome := a || '/' || v_peca || '-1766400000000.webp';
+  insert into storage.objects (bucket_id, name) values ('pecas', v_nome), ('pecas', replace(v_nome, '.webp', '-p.webp'));
+  update public.pecas set foto = v_nome where id = v_peca;
+  begin
+    update public.pecas set foto = b || '/' || v_peca || '-1766400000000.webp' where id = v_peca;
+    raise exception 'FALHOU: foto apontando para a pasta de outra empresa';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.pecas set foto = 'qualquer/coisa.png' where id = v_peca;
+    raise exception 'FALHOU: aceitou caminho de foto inválido';
+  exception when check_violation then null;
+  end;
+  -- Assistente da A vê e envia.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a2","role":"authenticated"}', true);
+  select count(*) into n from storage.objects where bucket_id = 'pecas';
+  if n <> 2 then raise exception 'FALHOU: assistente vê % foto(s), esperado 2', n; end if;
+  insert into storage.objects (bucket_id, name) values ('pecas', a || '/' || v_peca || '-1766400000001.webp');
+  -- Freelancer da A e a empresa B: não veem, não enviam, não apagam.
+  foreach v_nome in array array['00000000-0000-0000-0000-0000000000a3', '00000000-0000-0000-0000-0000000000b1'] loop
+    perform set_config('request.jwt.claims', format('{"sub":"%s","role":"authenticated"}', v_nome), true);
+    select count(*) into n from storage.objects where bucket_id = 'pecas';
+    if n <> 0 then raise exception 'FALHOU: % vê % foto(s) da A', v_nome, n; end if;
+    begin
+      insert into storage.objects (bucket_id, name) values ('pecas', a || '/intrusa-1766400000002.webp');
+      raise exception 'FALHOU: % enviou foto na pasta da A', v_nome;
+    exception when insufficient_privilege then null;
+    end;
+    delete from storage.objects where bucket_id = 'pecas';
+    get diagnostics n = row_count;
+    if n <> 0 then raise exception 'FALHOU: % apagou fotos da A', v_nome; end if;
+  end loop;
+  -- A empresa B tem a própria pasta.
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);
+  insert into storage.objects (bucket_id, name) values ('pecas', b || '/' || gen_random_uuid() || '-1766400000003.webp');
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+  select count(*) into n from storage.objects where bucket_id = 'pecas';
+  if n <> 3 then raise exception 'FALHOU: proprietária da A vê % foto(s), esperado 3 (sem as da B)', n; end if;
+  -- Sessão sem usuário: nada.
+  perform set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+  select count(*) into n from storage.objects where bucket_id = 'pecas';
+  if n <> 0 then raise exception 'FALHOU: sessão sem usuário vê fotos'; end if;
+  raise notice 'ok 12. Fotos das peças: pasta por empresa, só proprietária e assistente; freelancer, outra empresa e sessão sem usuário sem acesso';
+end $$;
+-- Visitante sem login (anon): as políticas das fotos são só para quem está logado.
+reset role;
+set local role anon;
+do $$
+declare n int;
+begin
+  begin
+    select count(*) into n from storage.objects where bucket_id = 'pecas';
+    if n <> 0 then raise exception 'FALHOU: visitante vê % foto(s)', n; end if;
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 \echo 'TESTE DE ISOLAMENTO: TUDO OK'
 rollback;

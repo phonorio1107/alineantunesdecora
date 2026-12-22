@@ -594,3 +594,16 @@ textarea { font-size: 16px }
   .passos { gap: 8px; font-size: 13px }
   .passos li + li::before { width: 12px }
 }
+
+/* Fotos das peças do estoque (uso interno). Escala de cantos: 8 na miniatura, 12 na grande. */
+.foto-peca { display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px;
+  background: var(--rose-50); border: 1px solid var(--line); color: var(--muted) }
+.foto-peca img { width: 100%; height: 100%; object-fit: cover; display: block }
+.foto-peca.grande { border-radius: 12px; max-height: 320px }
+.foto-peca.grande img { object-fit: contain; background: var(--surface) }
+.foto-campo { display: flex; flex-direction: column; gap: 8px }
+.foto-vazia { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%;
+  min-height: 132px; padding: 16px; border-radius: 12px; border: 1px dashed var(--line-forte); background: var(--rose-50);
+  color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer }
+.foto-vazia .muted { font-weight: 400; font-size: 14px }
+.foto-vazia:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }

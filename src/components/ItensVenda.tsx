@@ -10,6 +10,7 @@ import { dataBR, formatBRL } from '../lib/format'
 import { formatarValorDigitado } from '../lib/mascaras'
 import { mensagemErro } from '../lib/erros'
 import { Alerta, Campo, Carregando, Confirmar, ErroCaixa, Folha, Vazio } from './ui'
+import { FotoPeca } from './FotoPeca'
 
 const reais = (v: string) => {
   const r = valorEmReais.safeParse(v)
@@ -45,6 +46,7 @@ export function ItensVenda({ evento: ev }: { evento: Evento }) {
               const outroNome = p && p.nome.trim().toLowerCase() !== i.descricao.trim().toLowerCase()
               return (
                 <button key={i.id} type="button" className="linha" onClick={() => setAberto({ item: i, tipo })}>
+                  {p ? <FotoPeca foto={p.foto} nome={p.nome} /> : null}
                   {p ? <span className="codigo" title="Código no estoque">{p.codigo}</span> : null}
                   <span className="cresce">
                     <span className="t">{i.quantidade > 1 ? `${i.quantidade}× ` : ''}{i.descricao}</span>
@@ -143,6 +145,7 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
       {tipo === 'peca' && !avulsa ? (
         peca ? (
           <div className="peca-escolhida">
+            <FotoPeca foto={peca.foto} nome={peca.nome} tamanho={64} />
             <span className="codigo">{peca.codigo}</span>
             <span className="cresce">
               <b>{peca.nome}</b>
@@ -160,6 +163,7 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
               <div className="linhas">
                 {achadas.map((p) => (
                   <button key={p.id} type="button" className="linha" onClick={() => escolher(p)}>
+                    <FotoPeca foto={p.foto} nome={p.nome} />
                     <span className="codigo">{p.codigo}</span>
                     <span className="cresce"><span className="t">{p.nome}</span><span className="s">{p.tipo === 'consumo' ? 'Consumo' : 'Acervo'}{p.categoria ? ` · ${p.categoria}` : ''}</span></span>
                     <span className="v">{p.quantidade}</span>
@@ -252,6 +256,7 @@ export function Conferencia({ evento: ev }: { evento: Evento }) {
           const p = pecaDe(i.peca_id)!
           return (
             <div key={i.id} className="linha">
+              <FotoPeca foto={p.foto} nome={p.nome} />
               <span className="codigo">{p.codigo}</span>
               <span className="cresce"><span className="t">{i.quantidade}× {p.nome}</span>{p.nome !== i.descricao ? <span className="s">No contrato: {i.descricao}</span> : null}</span>
               {conferido ? (

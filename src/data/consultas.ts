@@ -396,6 +396,7 @@ export function useSalvarPeca(empresa: string) {
           empresa_id: empresa, peca_id: pecaId, quantidade: dif, motivo: 'ajuste', observacao: id ? 'Ajuste de quantidade' : 'Cadastro',
         }))
       }
+      return pecaId as string
     },
     onSuccess: () => invalidar('estoque'),
   })

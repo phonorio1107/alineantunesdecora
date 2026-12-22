@@ -106,6 +106,8 @@ export interface Peca {
   custo_unitario: number
   observacoes: string | null
   quantidade: number
+  /** Caminho da foto no bucket privado "pecas" (uso interno). */
+  foto?: string | null
   criado_em: string
   atualizado_em: string
 }

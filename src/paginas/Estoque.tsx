@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Check, Plus, Search, Trash2 } from 'lucide-react'
+import { Camera, Check, Plus, Search, Trash2 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { FotoPeca } from '../components/FotoPeca'
+import { enviarFoto, removerFoto } from '../lib/fotos'
 import { useAvisar, useEmpresa } from '../app/contexto'
 import { useArquivarPeca, useEstoque, useEventos, useMovimentos, useSalvarPeca } from '../data/consultas'
 import { esquemaPeca, type NovaPeca, type PecaValida } from '../data/esquemas'
@@ -60,6 +63,7 @@ export default function Estoque() {
           <div className="linhas">
             {lista.length ? lista.map((p) => (
               <button key={p.id} type="button" className="linha" onClick={() => setAberta(p)}>
+                <FotoPeca foto={p.foto} nome={p.nome} />
                 <span className="codigo">{p.codigo}</span>
                 <span className="cresce">
                   <span className="t">{p.nome}</span>
@@ -90,6 +94,21 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
   const movimentos = useMovimentos(peca?.id ?? '')
   const eventos = useEventos(empresaId)
   const [tirando, setTirando] = useState(false)
+  const qc = useQueryClient()
+  const entradaFoto = useRef<HTMLInputElement>(null)
+  /** Foto escolhida agora (ainda não enviada) ou pedido para tirar a foto atual. */
+  const [fotoNova, setFotoNova] = useState<File | null>(null)
+  const [tirarFoto, setTirarFoto] = useState(false)
+  const [previa, setPrevia] = useState<string | null>(null)
+  const [erroFoto, setErroFoto] = useState<string | null>(null)
+  const [enviandoFoto, setEnviandoFoto] = useState(false)
+  useEffect(() => {
+    if (!fotoNova) { setPrevia(null); return }
+    const u = URL.createObjectURL(fotoNova)
+    setPrevia(u)
+    return () => URL.revokeObjectURL(u)
+  }, [fotoNova])
+  const temFoto = !!fotoNova || (!!peca?.foto && !tirarFoto)
   const categorias = useMemo(() => [...new Set(todas.map((p) => p.categoria).filter(Boolean))].sort() as string[], [todas])
   const { register, handleSubmit, control, setError, formState: { errors } } = useForm<NovaPeca, unknown, PecaValida>({
     resolver: zodResolver(esquemaPeca),
@@ -100,7 +119,21 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
   const enviar = handleSubmit(async (v) => {
     const repetido = todas.find((p) => p.id !== peca?.id && p.codigo.trim().toLowerCase() === v.codigo.toLowerCase())
     if (repetido) return setError('codigo', { message: `Esse código já é de “${repetido.nome}”.` })
-    await salvar.mutateAsync({ id: peca?.id, atual: peca?.quantidade ?? 0, p: v })
+    const pecaId = await salvar.mutateAsync({ id: peca?.id, atual: peca?.quantidade ?? 0, p: v })
+    setErroFoto(null)
+    if (fotoNova || (tirarFoto && peca?.foto)) {
+      setEnviandoFoto(true)
+      try {
+        if (fotoNova) await enviarFoto(empresaId, pecaId, fotoNova, peca?.foto ?? null)
+        else if (peca?.foto) await removerFoto(peca.id, peca.foto)
+        await qc.invalidateQueries({ queryKey: ['estoque'] })
+      } catch (e) {
+        setEnviandoFoto(false)
+        // A peça já foi salva; só a foto falhou. Fica aberto para tentar de novo.
+        return setErroFoto(`${e instanceof Error ? e.message : 'A foto não foi enviada.'} A peça foi salva; tente a foto de novo.`)
+      }
+      setEnviandoFoto(false)
+    }
     avisar(peca ? 'Peça atualizada' : 'Peça cadastrada')
     aoFechar()
   })
@@ -109,6 +142,23 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
   return (
     <Folha titulo={peca ? `Peça ${peca.codigo}` : 'Nova peça'} aoFechar={aoFechar}>
       <form onSubmit={enviar} noValidate style={{ display: 'contents' }}>
+        <div className="campo">
+          <span className="rotulo">Foto</span>
+          <div className="foto-campo">
+            {previa ? <span className="foto-peca grande" style={{ width: '100%', aspectRatio: '4 / 3' }}><img src={previa} alt="Foto escolhida" /></span>
+              : temFoto ? <FotoPeca foto={peca?.foto} nome={peca?.nome ?? 'peça'} grande />
+              : <button type="button" className="foto-vazia" onClick={() => entradaFoto.current?.click()}><Camera size={28} aria-hidden="true" /><span>Adicionar foto</span><span className="muted">Ajuda a achar a peça na prateleira</span></button>}
+            {temFoto ? (
+              <div className="acoes" style={{ justifyContent: 'flex-start' }}>
+                <button type="button" className="btn btn-s btn-sm" onClick={() => entradaFoto.current?.click()}><Camera size={16} aria-hidden="true" />Trocar foto</button>
+                <button type="button" className="btn btn-g btn-sm" onClick={() => { setFotoNova(null); setTirarFoto(true) }}>Tirar foto</button>
+              </div>
+            ) : null}
+          </div>
+          <input ref={entradaFoto} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFotoNova(f); setTirarFoto(false) } e.target.value = '' }} />
+          <span className="dica">Só para uso interno: não aparece em orçamento nem contrato.</span>
+          {erroFoto ? <span className="erro" role="alert">{erroFoto}</span> : null}
+        </div>
         <div className="duas cod">
           <Campo id="p-cod" rotulo="Código" erro={errors.codigo?.message}><input id="p-cod" maxLength={20} autoComplete="off" aria-invalid={!!errors.codigo} {...register('codigo')} /></Campo>
           <Campo id="p-nome" rotulo="Como ela é" erro={errors.nome?.message} dica="Descreva do seu jeito. No contrato dá para usar outro nome.">
@@ -164,7 +214,7 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
           <div className="acoes">
             {peca && ehProprietaria ? <button type="button" className="btn btn-g" onClick={() => setTirando(true)}><Trash2 size={18} aria-hidden="true" />Tirar</button> : null}
             <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
-            <button type="submit" className="btn btn-p" disabled={salvar.isPending}><Check size={18} aria-hidden="true" />{salvar.isPending ? 'Salvando…' : 'Salvar peça'}</button>
+            <button type="submit" className="btn btn-p" disabled={salvar.isPending || enviandoFoto}><Check size={18} aria-hidden="true" />{enviandoFoto ? 'Enviando foto…' : salvar.isPending ? 'Salvando…' : 'Salvar peça'}</button>
           </div>
         )}
       </form>
