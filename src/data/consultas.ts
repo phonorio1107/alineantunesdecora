@@ -2,6 +2,7 @@
 // o cache do TanStack vive só na memória da aba e some ao sair.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
+import { removerFoto } from '../lib/fotos'
 import { verificar } from '../lib/erros'
 import { dividirEmParcelas } from '../lib/calculos'
 import { somarMeses } from '../lib/format'
@@ -402,10 +403,15 @@ export function useSalvarPeca(empresa: string) {
   })
 }
 
+/** Tira a peça do estoque (fica no histórico das vendas) e apaga a foto dela, que não serve mais para nada. */
 export function useArquivarPeca() {
   const invalidar = useInvalidar()
   return useMutation({
-    mutationFn: async (id: string) => { verificar('tirar peça', await supabase.from('pecas').update({ excluido_em: new Date().toISOString() }).eq('id', id)) },
+    mutationFn: async ({ id, foto }: { id: string; foto?: string | null }) => {
+      verificar('tirar peça', await supabase.from('pecas').update({ excluido_em: new Date().toISOString() }).eq('id', id))
+      // A peça já saiu; se apagar a foto falhar, só sobra um arquivo (não atrapalha o uso).
+      if (foto) await removerFoto(id, foto).catch(() => undefined)
+    },
     onSuccess: () => invalidar('estoque'),
   })
 }

@@ -151,7 +151,7 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
             {temFoto ? (
               <div className="acoes" style={{ justifyContent: 'flex-start' }}>
                 <button type="button" className="btn btn-s btn-sm" onClick={() => entradaFoto.current?.click()}><Camera size={16} aria-hidden="true" />Trocar foto</button>
-                <button type="button" className="btn btn-g btn-sm" onClick={() => { setFotoNova(null); setTirarFoto(true) }}>Tirar foto</button>
+                <button type="button" className="btn btn-g btn-sm" onClick={() => { setFotoNova(null); setTirarFoto(true) }}>Remover foto</button>
               </div>
             ) : null}
           </div>
@@ -208,11 +208,11 @@ function PecaFolha({ peca, todas, aoFechar }: { peca: Peca | null; todas: Peca[]
         ) : null}
         {salvar.isError || arquivar.isError ? <p className="erro-caixa" role="alert">{mensagemErro(salvar.error ?? arquivar.error)}</p> : null}
         {tirando && peca ? (
-          <Confirmar titulo={`Tirar “${peca.nome}” do estoque?`} texto="Ela some da lista e do valor em peças. Vendas que já usaram a peça continuam com ela." rotulo="Tirar do estoque" ocupado={arquivar.isPending}
-            aoCancelar={() => setTirando(false)} aoConfirmar={async () => { await arquivar.mutateAsync(peca.id); avisar('Peça tirada do estoque'); aoFechar() }} />
+          <Confirmar titulo={`Tirar “${peca.nome}” do estoque?`} texto={`Ela some da lista e do valor em peças. Vendas que já usaram a peça continuam com ela.${peca.foto ? ' A foto é apagada.' : ''}`} rotulo="Tirar do estoque" ocupado={arquivar.isPending}
+            aoCancelar={() => setTirando(false)} aoConfirmar={async () => { await arquivar.mutateAsync({ id: peca.id, foto: peca.foto }); avisar('Peça tirada do estoque'); aoFechar() }} />
         ) : (
           <div className="acoes">
-            {peca && ehProprietaria ? <button type="button" className="btn btn-g" onClick={() => setTirando(true)}><Trash2 size={18} aria-hidden="true" />Tirar</button> : null}
+            {peca && ehProprietaria ? <button type="button" className="btn btn-g" onClick={() => setTirando(true)}><Trash2 size={18} aria-hidden="true" />Tirar do estoque</button> : null}
             <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
             <button type="submit" className="btn btn-p" disabled={salvar.isPending || enviandoFoto}><Check size={18} aria-hidden="true" />{enviandoFoto ? 'Enviando foto…' : salvar.isPending ? 'Salvando…' : 'Salvar peça'}</button>
           </div>
