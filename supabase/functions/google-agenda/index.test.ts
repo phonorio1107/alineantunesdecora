@@ -1,5 +1,5 @@
 // Testes da Edge Function google-agenda com o Supabase e o Google simulados (nada sai para a internet).
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { assinarEstado, cifrar, criarFuncao, decifrar, itemDoCompromisso, itensDoEvento, lerEstado, type Ambiente } from './index'
 
 const CHAVE = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i * 7 + 3)))
@@ -200,6 +200,10 @@ describe('função google-agenda', () => {
   })
 
   it('sincronizar tudo manda eventos e compromissos', async () => {
+    // Os dados do teste são de novembro/2026 e a sincronização olha os últimos 30 dias: fixa o "hoje" nessa época.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-02T12:00:00-03:00'))
+    onTestFinished(() => { vi.useRealTimers() })
     await conectar()
     const r = await (await post('jwt-prop', { acao: 'sincronizar_tudo' })).json()
     expect(r).toMatchObject({ conectado: true, eventos: 1, compromissos: 1 })
