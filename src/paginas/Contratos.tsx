@@ -148,7 +148,10 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
       : [{ codigo: '', descricao: SERVICO_DA_AREA[ev.fonte], quantidade: 1, valor_unitario: Number(ev.valor_fechado), tipo: 'servico' as const }]
   }, [ev, itensVenda.data, estoque.data])
 
-  const total = useMemo(() => itens.reduce((t, i) => t + i.quantidade * i.valor_unitario, 0), [itens])
+  const subtotal = useMemo(() => itens.reduce((t, i) => t + i.quantidade * i.valor_unitario, 0), [itens])
+  // Desconto dado ao fechar: vale sobre a lista de itens da venda. Sem lista, os itens saem por área já com o valor final.
+  const desconto = itensVenda.data?.length ? Number(ev?.desconto ?? 0) : 0
+  const total = Math.round((subtotal - desconto) * 100) / 100
   const totalServicos = itens.filter((i) => i.tipo !== 'peca').reduce((t, i) => t + i.quantidade * i.valor_unitario, 0)
   const lista = parcelas.data ?? []
   const pago = lista.filter((l) => l.data_pagamento).reduce((t, l) => t + Number(l.valor), 0)
@@ -186,7 +189,10 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
       itens,
       parcelas: lista.map((l) => ({ vencimento: l.data_vencimento, descricao: l.descricao ?? 'Parcela', valor: Number(l.valor), situacao: l.data_pagamento ? 'Pago' : 'Pendente', forma: formaDa(l) })),
       ...(noCartao.length ? { cartao: noCartao } : {}),
-      totais: { valor_servicos: totalServicos, extras: 0, total, pago, pendente: Math.max(0, total - pago) },
+      totais: {
+        valor_servicos: totalServicos, extras: 0, total, pago, pendente: Math.max(0, total - pago),
+        ...(desconto > 0 ? { subtotal, desconto, desconto_percentual: ev.desconto_percentual ?? null } : {}),
+      },
     }
     const c = await emitir.mutateAsync({ evento: ev.id, dados })
     // A versão nova passa a valer: as anteriores ficam canceladas (não precisa cancelar uma por uma).
@@ -245,12 +251,13 @@ export function EmitirFolha({ eventoInicial, aoFechar }: { eventoInicial: string
           ) : null}
           <div className="previa">
             <b>Resumo</b>
-            <span className="num">Total dos itens: {formatBRL(total)}</span>
+            {desconto > 0 ? <span className="num">Itens {formatBRL(subtotal)} − desconto{ev?.desconto_percentual ? ` de ${Number(ev.desconto_percentual).toLocaleString('pt-BR')}%` : ''} {formatBRL(desconto)}</span> : null}
+            <span className="num">{desconto > 0 ? 'Total com desconto' : 'Total dos itens'}: {formatBRL(total)}</span>
             <span className="num">{lista.length} parcelas somando {formatBRL(somaParcelas)} · já pago {formatBRL(pago)}</span>
             {noCartao.map((c, i) => (
               <span key={i} className="num">No cartão: {formatBRL(c.valor)}{c.juros > 0 ? ` + juros ${formatBRL(c.juros)} = ${formatBRL(c.valor + c.juros)}` : ''} em {c.vezes}x</span>
             ))}
-            {Math.abs(somaParcelas - total) > 0.009 && lista.length ? <span style={{ color: 'var(--bad)', fontWeight: 600 }}>As parcelas não somam o total dos itens. Ajuste os itens ou as parcelas na venda antes de gerar.</span> : null}
+            {Math.abs(somaParcelas - total) > 0.009 && lista.length ? <span style={{ color: 'var(--bad)', fontWeight: 600 }}>As parcelas não somam o total. Ajuste os itens, o desconto ou as parcelas na venda antes de gerar.</span> : null}
           </div>
         </>
       ) : eventoId ? <Carregando /> : null}

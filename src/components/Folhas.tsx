@@ -447,7 +447,8 @@ function NovoEventoFolha({ aoFechar }: { aoFechar: () => void }) {
     const id = await criar.mutateAsync(v)
     avisar(v.turma ? 'Workshop salvo' : v.fechado ? 'Venda fechada: já está em Contratos' : 'Orçamento salvo')
     aoFechar()
-    navegar(`/vendas/${id}`)
+    // Orçamento novo: já abre na lista de peças e serviços, que é o próximo passo.
+    navegar(`/vendas/${id}${!v.turma && !v.fechado ? '#pecas' : ''}`)
   })
 
   return (
@@ -483,7 +484,7 @@ function NovoEventoFolha({ aoFechar }: { aoFechar: () => void }) {
                   {(clientes.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </select>
               </Campo>
-              <Campo id="n-tipo" rotulo="Tipo de festa">
+              <Campo id="n-tipo" rotulo="Tipo de evento">
                 <select id="n-tipo" {...register('tipo')}>{TIPOS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
               </Campo>
             </div>
@@ -518,7 +519,7 @@ function NovoEventoFolha({ aoFechar }: { aoFechar: () => void }) {
               </div>
             )} />
             <Campo id="n-valor" rotulo={fechado ? 'Valor fechado' : 'Valor estimado (opcional)'} erro={errors.valor_fechado?.message}
-              dica={!fechado ? 'Se montar a lista de peças e serviços, o total sai dela.' : undefined}>
+              dica={!fechado ? 'As peças do estoque e os serviços você escolhe logo depois de salvar; o total sai da lista.' : undefined}>
               <input id="n-valor" inputMode="decimal" placeholder="R$ 0,00" aria-invalid={!!errors.valor_fechado} {...comValor(register('valor_fechado'))} />
             </Campo>
             {fechado && areas.length > 1 ? (
@@ -580,7 +581,7 @@ function NovoEventoFolha({ aoFechar }: { aoFechar: () => void }) {
         <div className="acoes">
           <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
           <button type="submit" className="btn btn-p" disabled={criar.isPending}>
-            <Check size={18} aria-hidden="true" />{criar.isPending ? 'Salvando…' : ws ? 'Salvar workshop' : fechado ? 'Fechar venda' : 'Salvar orçamento'}
+            <Check size={18} aria-hidden="true" />{criar.isPending ? 'Salvando…' : ws ? 'Salvar workshop' : fechado ? 'Fechar venda' : 'Salvar e escolher as peças'}
           </button>
         </div>
       </form>

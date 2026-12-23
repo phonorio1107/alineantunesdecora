@@ -12,7 +12,7 @@ import type { Peca } from '../data/tipos'
 import { Campo, Carregando, Confirmar, ErroCaixa, Exportar, Folha, Vazio } from '../components/ui'
 import { abaEstoque, baixarCSV, baixarExcel } from '../export/acoes'
 import { valorEstoque } from '../lib/calculos'
-import { dataBR, formatBRL, formatBRL0 } from '../lib/format'
+import { dataBR, formatBRL, formatBRL0, paraBusca } from '../lib/format'
 import { comValor, formatarValorDigitado } from '../lib/mascaras'
 import { mensagemErro } from '../lib/erros'
 
@@ -25,8 +25,8 @@ export default function Estoque() {
   const [filtro, setFiltro] = useState<Filtro>('todas')
   const [aberta, setAberta] = useState<Peca | 'nova' | null>(null)
   const todas = estoque.data ?? []
-  const q = busca.trim().toLowerCase()
-  const lista = todas.filter((p) => (filtro === 'todas' || p.tipo === filtro) && (!q || `${p.codigo} ${p.nome} ${p.categoria ?? ''}`.toLowerCase().includes(q)))
+  const q = paraBusca(busca)
+  const lista = todas.filter((p) => (filtro === 'todas' || p.tipo === filtro) && (!q || paraBusca(`${p.codigo} ${p.nome} ${p.categoria ?? ''} ${p.observacoes ?? ''}`).includes(q)))
   const acervo = todas.filter((p) => p.tipo === 'acervo')
   const consumo = todas.filter((p) => p.tipo === 'consumo')
   const planilha = () => abaEstoque(lista)

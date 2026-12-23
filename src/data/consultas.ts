@@ -367,6 +367,25 @@ export function useExcluirItem() {
   })
 }
 
+/**
+ * Peças de uma venda, inclusive as que depois foram tiradas do estoque (a lista do estoque só traz as ativas).
+ * Assim a venda continua mostrando nome, código e foto, e a conferência continua funcionando.
+ */
+export function usePecasDaVenda(empresa: string, ids: (string | null)[]) {
+  const estoque = useEstoque(empresa)
+  const ativas = estoque.data ?? []
+  const faltando = [...new Set(ids.filter((x): x is string => !!x && !ativas.some((p) => p.id === x)))].sort()
+  const tiradas = useQuery({
+    queryKey: ['estoque', empresa, 'tiradas', faltando.join(',')],
+    enabled: !!empresa && estoque.isSuccess && faltando.length > 0,
+    queryFn: async () => (verificar('peças tiradas do estoque', await supabase.from('pecas')
+      .select('id, empresa_id, codigo, nome, categoria, tipo, custo_unitario, observacoes, foto, criado_em, atualizado_em, excluido_em')
+      .in('id', faltando)) ?? []) as (Peca & { excluido_em: string | null })[],
+  })
+  const todas: (Peca & { tirada?: boolean })[] = [...ativas, ...(tiradas.data ?? []).map((p) => ({ ...p, quantidade: 0, tirada: true }))]
+  return { pecaDe: (id: string | null) => (id ? todas.find((p) => p.id === id) : undefined), carregando: estoque.isPending || tiradas.isFetching }
+}
+
 export function useEstoque(empresa: string) {
   return useQuery({
     queryKey: chaves.estoque(empresa),

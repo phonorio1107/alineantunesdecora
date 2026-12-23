@@ -99,3 +99,6 @@ export const mascararDoc = (doc: string | null | undefined) => {
   if (d.length === 11) return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`
   return ''
 }
+
+/** Texto para busca: sem acento e em minúsculas ("Balão" e "balao" se acham). */
+export const paraBusca = (t: string | null | undefined) => (t ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()

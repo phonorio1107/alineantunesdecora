@@ -228,7 +228,7 @@ export function EventoDetalhe() {
         </div>
       ) : null}
 
-      {ws ? <Inscritas evento={ev} /> : <ItensVenda evento={ev} />}
+      {ws ? <><Inscritas evento={ev} /><ItensVenda evento={ev} soMateriais /></> : <ItensVenda evento={ev} />}
 
       {veFinanceiro && !ws && !orc ? (
         <section className="cartao" aria-labelledby="t-parc">
@@ -259,7 +259,7 @@ export function EventoDetalhe() {
         </section>
       ) : null}
 
-      {!ws ? <Conferencia evento={ev} /> : null}
+      <Conferencia evento={ev} />
       <Logistica evento={ev} />
       {fechando ? <FecharFolha evento={ev} aoFechar={() => setFechando(false)} /> : null}
       {orcamentoPdf ? <OrcamentoFolha evento={ev} clienteNome={cliente?.nome ?? null} clienteTelefone={cliente?.telefone ?? null} aoFechar={() => setOrcamentoPdf(false)} /> : null}
@@ -364,6 +364,7 @@ function FecharFolha({ evento: ev, aoFechar }: { evento: Evento; aoFechar: () =>
   const contas = useContas(empresaId)
   const itens = useItens(ev.id)
   const fechar = useFecharOrcamento()
+  const atualizarEvento = useAtualizarEvento()
   const doItens = totalItens(itens.data ?? [])
   const inicial = doItens > 0 ? doItens : Number(ev.valor_fechado)
   const paraCampo = (v: number) => (v ? formatarValorDigitado(v.toFixed(2).replace('.', ',')) : '')
@@ -379,8 +380,13 @@ function FecharFolha({ evento: ev, aoFechar }: { evento: Evento; aoFechar: () =>
   const [dataCartao, setDataCartao] = useState('')
   const [erro, setErro] = useState<string | null>(null)
   const [fechou, setFechou] = useState(false)
+  const [descPct, setDescPct] = useState('')
   const reais = (v: string) => { const r = valorEmReais.safeParse(v || '0'); return r.success ? r.data : NaN }
-  const total = reais(valor)
+  // Valor antes do desconto; o desconto (%) sai dele e o "total" daqui para baixo já é o valor final.
+  const bruto = reais(valor)
+  const pctDesc = Number(String(descPct).replace(',', '.')) || 0
+  const desconto = Number.isFinite(bruto) && pctDesc > 0 && pctDesc < 100 ? Math.round(bruto * pctDesc) / 100 : 0
+  const total = Number.isFinite(bruto) ? Math.round((bruto - desconto) * 100) / 100 : NaN
   const somaAreas = areas.reduce((t, a) => t + (reais(porArea[a] ?? '') || 0), 0)
   const contaEscolhida = conta || contas.data?.[0]?.id || null
   const prev = parcelasSugeridas(Number.isFinite(total) ? total : 0, Number(pct) || 0)
@@ -391,12 +397,17 @@ function FecharFolha({ evento: ev, aoFechar }: { evento: Evento; aoFechar: () =>
   const confirmar = async () => {
     setErro(null)
     if (!areas.length) return setErro('Escolha ao menos uma área.')
-    if (!Number.isFinite(total) || total <= 0) return setErro('Informe o valor fechado.')
+    if (!Number.isFinite(bruto) || bruto <= 0) return setErro('Informe o valor fechado.')
+    if (pctDesc < 0 || pctDesc >= 100) return setErro('O desconto vai de 0 a 99%.')
     const valores: Areas = {}
     for (const a of areas) valores[a] = areas.length === 1 ? total : reais(porArea[a] ?? '') || 0
     if (areas.length > 1 && !areasSomam(valores, total)) return setErro(`A soma das áreas (${formatBRL(somaAreas)}) precisa dar ${formatBRL(total)}.`)
     if (veFinanceiro && !contaEscolhida) return setErro('Cadastre uma conta em Configurações para receber as parcelas.')
     if (veFinanceiro && cartaoNoSaldo && totalCartaoReais !== null && !(totalCartaoReais >= prev.saldo)) return setErro(`O total no cartão não pode ser menor que ${formatBRL(prev.saldo)}.`)
+    // Guarda o desconto na venda (aparece no contrato); o valor fechado já vai com ele.
+    if (desconto > 0 || Number(ev.desconto ?? 0) > 0) {
+      await atualizarEvento.mutateAsync({ id: ev.id, desconto, desconto_percentual: desconto > 0 ? pctDesc : null })
+    }
     await fechar.mutateAsync({
       evento: ev.id, valor: total, areas: valores, entrada_percentual: Number(pct) || 0, data_entrada: dataEntrada, conta: contaEscolhida,
       cartao: veFinanceiro && cartaoNoSaldo ? { vezes, juros: cartao.juros, data: dataCartao || dataEntrada || hoje() } : null,
@@ -430,9 +441,20 @@ function FecharFolha({ evento: ev, aoFechar }: { evento: Evento; aoFechar: () =>
           })}
         </div>
       </div>
-      <Campo id="f-valor" rotulo="Valor fechado" dica={doItens > 0 ? `Os itens somam ${formatBRL(doItens)}.` : undefined}>
-        <input id="f-valor" className="dinheiro" inputMode="decimal" placeholder="R$ 0,00" value={valor} onChange={(e) => setValor(e.target.value)} onBlur={(e) => setValor(formatarValorDigitado(e.target.value))} autoFocus />
-      </Campo>
+      <div className="duas">
+        <Campo id="f-valor" rotulo={desconto > 0 ? 'Valor sem desconto' : 'Valor fechado'} dica={doItens > 0 ? `Os itens somam ${formatBRL(doItens)}.` : undefined}>
+          <input id="f-valor" className="dinheiro" inputMode="decimal" placeholder="R$ 0,00" value={valor} onChange={(e) => setValor(e.target.value)} onBlur={(e) => setValor(formatarValorDigitado(e.target.value))} autoFocus />
+        </Campo>
+        <Campo id="f-desc" rotulo="Desconto (%)" dica="Opcional">
+          <input id="f-desc" type="number" inputMode="decimal" min={0} max={99} step="0.5" placeholder="0" value={descPct} onChange={(e) => setDescPct(e.target.value)} />
+        </Campo>
+      </div>
+      {desconto > 0 && Number.isFinite(total) ? (
+        <div className="previa" aria-live="polite">
+          <b className="num">Valor final: {formatBRL(total)}</b>
+          <span className="num">{formatBRL(bruto)} − {pctDesc.toLocaleString('pt-BR')}% de desconto ({formatBRL(desconto)}). As parcelas e o contrato saem com o valor final.</span>
+        </div>
+      ) : null}
       {areas.length > 1 ? (
         <div className="campo">
           <span className="rotulo" id="f-va">Quanto é de cada área?</span>
@@ -495,7 +517,7 @@ function FecharFolha({ evento: ev, aoFechar }: { evento: Evento; aoFechar: () =>
           </div>
         </>
       ) : <p className="muted">As parcelas ficam para quem cuida do financeiro cadastrar.</p>}
-      {erro || fechar.isError ? <p className="erro-caixa" role="alert">{erro ?? mensagemErro(fechar.error)}</p> : null}
+      {erro || fechar.isError || atualizarEvento.isError ? <p className="erro-caixa" role="alert">{erro ?? mensagemErro(fechar.error ?? atualizarEvento.error)}</p> : null}
       <div className="acoes">
         <button type="button" className="btn btn-s" onClick={aoFechar}>Cancelar</button>
         <button type="button" className="btn btn-p" onClick={confirmar} disabled={fechar.isPending}><Handshake size={18} aria-hidden="true" />{fechar.isPending ? 'Fechando…' : 'Fechar venda'}</button>

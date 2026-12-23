@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { cartaoComJuros, custoFixoMensal, dividirEmParcelas, fluxoDeCaixa, folego, lucroEvento, lucroPorArea, partesPorArea, areasSomam, valorEstoque, reservadasNoDia, totalItens, parcelasSugeridas, podeRetirar, primeiroMesNegativo, resumoMes } from './calculos'
+import { cartaoComJuros, custoFixoMensal, dividirEmParcelas, fluxoDeCaixa, folego, lucroEvento, lucroPorArea, partesPorArea, areasSomam, valorEstoque, reservadasNoDia, reservadasNoPeriodo, periodoFora, totalItens, parcelasSugeridas, podeRetirar, primeiroMesNegativo, resumoMes } from './calculos'
 import { cnpjValido, cpfValido, esquemaCliente, esquemaLancamento, valorEmReais } from '../data/esquemas'
-import { addMes, fimMes, mascararDoc, nomeMes } from './format'
+import { addMes, fimMes, mascararDoc, nomeMes, paraBusca } from './format'
 import type { Categoria, Lancamento, Recorrencia, ResultadoEvento } from '../data/tipos'
 
 const base = { empresa_id: 'e', criado_em: '', atualizado_em: '', criado_por: null, excluido_em: null }
@@ -253,5 +253,40 @@ describe('cartão de crédito com juros repassados', () => {
     const pix = esquemaLancamento.parse({ ...base, forma_pagamento: 'pix' })
     expect(pix).toMatchObject({ forma_pagamento: 'pix', cartao_vezes: null, cartao_juros: null, repetir: 'parcelado' })
     expect(esquemaLancamento.parse({ ...base, tipo: 'saida', forma_pagamento: 'pix' }).forma_pagamento).toBeNull()
+  })
+})
+
+describe('busca no estoque', () => {
+  it('acha sem acento e sem diferença de maiúscula', () => {
+    expect(paraBusca('Balão 16 pol. BRANCO')).toContain(paraBusca('balao'))
+    expect(paraBusca('Coração de Pérola')).toContain(paraBusca('perola'))
+    expect(paraBusca(null)).toBe('')
+  })
+})
+
+describe('peça de acervo ocupada por período (entrega → devolução)', () => {
+  const ev = (id: string, data: string, entrega?: string, devolucao?: string, status: 'confirmado' | 'orcamento' | 'realizado' = 'confirmado') =>
+    ({ id, data_evento: data, status, entrega_em: entrega ?? null, devolucao_em: devolucao ?? null })
+  it('o período usa entrega e devolução em Brasília', () => {
+    expect(periodoFora(ev('a', '2026-12-19', '2026-12-19T12:00:00Z', '2026-12-21T13:00:00Z'))).toEqual({ ini: '2026-12-19', fim: '2026-12-21' })
+    expect(periodoFora(ev('b', '2026-12-19'))).toEqual({ ini: '2026-12-19', fim: '2026-12-19' })
+    // 01:00 de domingo em UTC ainda é sábado em Brasília
+    expect(periodoFora(ev('c', '2026-12-19', undefined, '2026-12-20T01:00:00Z')).fim).toBe('2026-12-19')
+  })
+  it('festa de domingo vê a mesa que saiu sábado e só volta segunda', () => {
+    const sabado = ev('sab', '2026-12-19', '2026-12-19T12:00:00Z', '2026-12-21T13:00:00Z')
+    const domingo = ev('dom', '2026-12-20')
+    const terca = ev('ter', '2026-12-22')
+    const orc = ev('orc', '2026-12-20', undefined, undefined, 'orcamento')
+    const itens = [
+      { evento_id: 'sab', peca_id: 'mesa', quantidade: 3, perdidas: 0 },
+      { evento_id: 'orc', peca_id: 'mesa', quantidade: 5, perdidas: 0 },
+    ]
+    expect(reservadasNoPeriodo({ pecaId: 'mesa', evento: domingo, eventos: [sabado, domingo, terca, orc], itens })).toBe(3)
+    expect(reservadasNoPeriodo({ pecaId: 'mesa', evento: terca, eventos: [sabado, domingo, terca, orc], itens })).toBe(0)
+  })
+  it('o que não voltou de outro evento não conta duas vezes', () => {
+    const a = ev('a', '2026-12-19'); const b = ev('b', '2026-12-19')
+    expect(reservadasNoPeriodo({ pecaId: 'mesa', evento: b, eventos: [a, b], itens: [{ evento_id: 'a', peca_id: 'mesa', quantidade: 3, perdidas: 1 }] })).toBe(2)
   })
 })

@@ -43,6 +43,24 @@ function TabelaItens({ itens, total }: { itens: ItemContrato[]; total: (string |
   )
 }
 
+/** Linhas de total do contrato: com desconto, mostra subtotal, desconto e total; sem, só o total geral. */
+function TotaisComDesconto({ totais, semSubtotal = false }: { totais: DadosContrato['totais']; semSubtotal?: boolean }) {
+  const linha = (rotulo: string, valor: string, forte = false) => (
+    <View style={[forte ? s.totalLinha : { flexDirection: 'row' }, { marginTop: forte ? 4 : 0 }]} wrap={false}>
+      <Text style={[s.td, forte ? s.b : {}, { width: '81%' }]}>{rotulo}</Text>
+      <Text style={[s.td, forte ? s.b : {}, s.num, { width: '19%' }]}>{valor}</Text>
+    </View>
+  )
+  if (!totais.desconto) return <View style={{ marginTop: 8 }}>{linha('Total geral', formatBRL(totais.total), true)}</View>
+  return (
+    <View style={{ marginTop: 8 }}>
+      {semSubtotal ? null : linha('Subtotal', formatBRL(totais.subtotal ?? totais.total + totais.desconto))}
+      {linha(`Desconto${totais.desconto_percentual ? ` (${Number(totais.desconto_percentual).toLocaleString('pt-BR')}%)` : ''}`, `− ${formatBRL(totais.desconto)}`)}
+      {linha('Total geral', formatBRL(totais.total), true)}
+    </View>
+  )
+}
+
 export function ContratoPdf({ numero, versao, dados }: { numero: string; versao: number; dados: DadosContrato }) {
   const e = dados.empresa
   const conta = [e.banco_nome, e.banco_agencia && `Ag. ${e.banco_agencia}`, e.banco_conta && `Conta ${e.banco_conta}`].filter(Boolean).join(' · ')
@@ -94,15 +112,13 @@ export function ContratoPdf({ numero, versao, dados }: { numero: string; versao:
           </Secao>
           <Secao titulo="Serviços">
             {servicos.length ? <TabelaItens itens={servicos} total={['Total dos serviços', null, null, formatBRL(totalDe(servicos))]} /> : <Text style={{ fontSize: 8.4, color: cor.cinza }}>Nenhum serviço à parte.</Text>}
-            <View style={[s.totalLinha, { marginTop: 8 }]} wrap={false}>
-              <Text style={[s.td, s.b, { width: '81%' }]}>Total geral</Text>
-              <Text style={[s.td, s.b, s.num, { width: '19%' }]}>{formatBRL(dados.totais.total)}</Text>
-            </View>
+            <TotaisComDesconto totais={dados.totais} />
           </Secao>
         </>
       ) : (
         <Secao titulo="Itens contratados">
-          <TabelaItens itens={dados.itens} total={['Total geral', null, null, formatBRL(dados.totais.total)]} />
+          <TabelaItens itens={dados.itens} total={dados.totais.desconto ? ['Subtotal', null, null, formatBRL(dados.totais.subtotal ?? 0)] : ['Total geral', null, null, formatBRL(dados.totais.total)]} />
+          {dados.totais.desconto ? <TotaisComDesconto totais={dados.totais} semSubtotal /> : null}
         </Secao>
       )}
 

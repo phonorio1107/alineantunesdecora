@@ -69,6 +69,9 @@ export interface Cliente extends Padrao {
 
 export interface Evento extends Padrao {
   cliente_id: string | null
+  /** Desconto dado ao fechar, em R$ (o valor fechado já está com ele) e o percentual, para o contrato. */
+  desconto?: number
+  desconto_percentual?: number | null
   titulo: string
   tipo: TipoEvento
   fonte: FonteReceita
@@ -267,5 +270,6 @@ export interface DadosContrato {
   parcelas: { vencimento: string; descricao: string; valor: number; situacao: 'Pago' | 'Pendente'; forma: string }[]
   /** Pagamentos no cartão de crédito com os juros da operadora repassados ao cliente (contratos antigos não têm). */
   cartao?: { valor: number; juros: number; vezes: number }[]
-  totais: { valor_servicos: number; extras: number; total: number; pago: number; pendente: number }
+  /** total já é com desconto; subtotal e desconto só existem quando houve desconto (contratos antigos não têm). */
+  totais: { valor_servicos: number; extras: number; total: number; pago: number; pendente: number; subtotal?: number; desconto?: number; desconto_percentual?: number | null }
 }

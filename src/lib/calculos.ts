@@ -213,6 +213,34 @@ export function reservadasNoDia(params: { pecaId: string; dia: string; eventoAtu
   return soma(itens.filter((i) => i.peca_id === pecaId && doDia.has(i.evento_id)), (i) => Number(i.quantidade))
 }
 
+/** Dia (aaaa-mm-dd) em Brasília de uma data com hora, como "2026-12-19T15:00:00Z". */
+const diaBrasilia = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+
+/** Período em que o acervo fica fora: da entrega à devolução (sem elas, o dia do evento). */
+export function periodoFora(e: { data_evento: string; entrega_em?: string | null; devolucao_em?: string | null }) {
+  const ini = e.entrega_em ? diaBrasilia(e.entrega_em) : e.data_evento
+  const fim = e.devolucao_em ? diaBrasilia(e.devolucao_em) : e.data_evento
+  return { ini: [ini, e.data_evento].sort()[0], fim: [fim, e.data_evento].sort()[1] }
+}
+
+type EventoPeriodo = Pick<Evento, 'id' | 'data_evento' | 'status'> & { entrega_em?: string | null; devolucao_em?: string | null }
+
+/**
+ * Peças de acervo já comprometidas com outras vendas fechadas cujo período fora (entrega → devolução)
+ * cruza com o deste evento. Ex.: a mesa sai sábado e volta segunda; uma festa no domingo não pode contar com ela.
+ */
+export function reservadasNoPeriodo(params: { pecaId: string; evento: EventoPeriodo; eventos: EventoPeriodo[]; itens: Pick<ItemVenda, 'evento_id' | 'peca_id' | 'quantidade' | 'perdidas'>[] }) {
+  const { pecaId, evento, eventos, itens } = params
+  const meu = periodoFora(evento)
+  const cruzam = new Set(eventos.filter((e) => {
+    if (e.id === evento.id || (e.status !== 'confirmado' && e.status !== 'realizado')) return false
+    const o = periodoFora(e)
+    return o.ini <= meu.fim && meu.ini <= o.fim
+  }).map((e) => e.id))
+  // Peça que não voltou de outro evento já saiu do estoque: não conta de novo como reservada.
+  return soma(itens.filter((i) => i.peca_id === pecaId && cruzam.has(i.evento_id)), (i) => Number(i.quantidade) - Number(i.perdidas ?? 0))
+}
+
 /** Confere se o valor de cada área soma o total (centavo a centavo). */
 export const areasSomam = (areas: Areas, total: number) =>
   Math.round(soma(Object.values(areas), (v) => Number(v ?? 0)) * 100) === Math.round(total * 100)

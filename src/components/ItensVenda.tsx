@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { Check, PackageCheck, Plus, Search, Trash2 } from 'lucide-react'
 import { useAvisar, useEmpresa } from '../app/contexto'
-import { useAtualizarEvento, useEstoque, useEventos, useExcluirItem, useItens, useItensDasVendas, useSalvarItem } from '../data/consultas'
+import { useAtualizarEvento, useEstoque, useEventos, usePecasDaVenda, useExcluirItem, useItens, useItensDasVendas, useSalvarItem } from '../data/consultas'
 import { valorEmReais } from '../data/esquemas'
 import type { Evento, ItemVenda, Peca } from '../data/tipos'
-import { reservadasNoDia, totalItens } from '../lib/calculos'
-import { dataBR, formatBRL } from '../lib/format'
+import { periodoFora, reservadasNoPeriodo, totalItens } from '../lib/calculos'
+import { dataBR, formatBRL, paraBusca } from '../lib/format'
 import { formatarValorDigitado } from '../lib/mascaras'
 import { mensagemErro } from '../lib/erros'
 import { Alerta, Campo, Carregando, Confirmar, ErroCaixa, Folha, Vazio } from './ui'
@@ -21,13 +21,24 @@ const paraCampo = (v: number) => (v ? formatarValorDigitado(v.toFixed(2).replace
 // ---------------------------------------------------------------------------
 // Peças e serviços da venda
 // ---------------------------------------------------------------------------
-export function ItensVenda({ evento: ev }: { evento: Evento }) {
+/** Peças e serviços da venda. No workshop (soMateriais), só o material do estoque usado na turma. */
+export function ItensVenda({ evento: ev, soMateriais = false }: { evento: Evento; soMateriais?: boolean }) {
   const { empresaId } = useEmpresa()
   const itens = useItens(ev.id)
-  const estoque = useEstoque(empresaId)
   const [aberto, setAberto] = useState<{ item?: ItemVenda; tipo: 'peca' | 'servico' } | null>(null)
   const lista = itens.data ?? []
-  const pecaDe = (id: string | null) => (id ? estoque.data?.find((p) => p.id === id) : undefined)
+  const { pecaDe } = usePecasDaVenda(empresaId, lista.map((i) => i.peca_id))
+  // Vindo do "Novo orçamento" (#pecas): rola até aqui e destaca, porque escolher as peças é o próximo passo.
+  const local = useLocation()
+  const secao = useRef<HTMLElement>(null)
+  const [destaque, setDestaque] = useState(false)
+  useEffect(() => {
+    if (local.hash !== '#pecas' || !secao.current) return
+    secao.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setDestaque(true)
+    const t = setTimeout(() => setDestaque(false), 2400)
+    return () => clearTimeout(t)
+  }, [local.hash, itens.isPending])
   const total = totalItens(lista)
   const fechada = ev.status === 'confirmado' || ev.status === 'realizado'
 
@@ -52,7 +63,7 @@ export function ItensVenda({ evento: ev }: { evento: Evento }) {
                     <span className="t">{i.quantidade > 1 ? `${i.quantidade}× ` : ''}{i.descricao}</span>
                     {tipo === 'peca' ? (
                       <span className="s">
-                        {p ? `${outroNome ? `No estoque: ${p.nome} · ` : ''}${p.tipo === 'consumo' ? 'Consumo' : 'Acervo'}` : 'Fora do estoque'}
+                        {p ? `${outroNome ? `No estoque: ${p.nome} · ` : ''}${p.tipo === 'consumo' ? 'Consumo' : 'Acervo'}${p.tirada ? ' · tirada do estoque' : ''}` : i.peca_id ? 'Peça do estoque' : 'Fora do estoque'}
                         {i.perdidas ? ` · ${i.perdidas} não voltou` : ''}
                       </span>
                     ) : null}
@@ -71,21 +82,23 @@ export function ItensVenda({ evento: ev }: { evento: Evento }) {
   }
 
   return (
-    <section className="cartao" aria-labelledby="t-itens">
+    <section ref={secao} id="pecas" className={`cartao${destaque ? ' destaque-pulso' : ''}`} aria-labelledby="t-itens">
       <div className="cartao-h">
-        <h2 id="t-itens">Peças e serviços</h2>
+        <h2 id="t-itens">{soMateriais ? 'Materiais do workshop' : 'Peças e serviços'}</h2>
         {lista.length ? <span className="num" style={{ fontWeight: 600 }}>Total {formatBRL(total)}</span> : null}
       </div>
       {itens.isPending ? <Carregando /> : itens.isError ? <ErroCaixa erro={itens.error} aoTentar={() => itens.refetch()} /> : (
         <>
-          <div className="itens-colunas">{grupo('peca')}{grupo('servico')}</div>
+          <div className="itens-colunas">{grupo('peca')}{soMateriais ? null : grupo('servico')}</div>
           <p className="muted" style={{ fontSize: 14 }}>
-            {fechada
-              ? 'Material de consumo já saiu do estoque. Peças de acervo voltam depois do evento: confira na devolução.'
-              : 'Enquanto for orçamento, nada sai do estoque. O nome de cada item é o que aparece no contrato.'}
+            {soMateriais
+              ? 'Flores, vasos, fitas… o que sai do estoque para a turma. Consumo sai na hora; acervo volta depois: confira na devolução.'
+              : fechada
+                ? 'Material de consumo já saiu do estoque. Peças de acervo voltam depois do evento: confira na devolução.'
+                : 'Enquanto for orçamento, nada sai do estoque. O nome de cada item é o que aparece no contrato.'}
           </p>
-          {fechada && lista.length && total > 0 && Math.abs(total - Number(ev.valor_fechado)) > 0.009 ? (
-            <Alerta>Os itens somam <b className="num">{formatBRL(total)}</b> e o valor fechado é <b className="num">{formatBRL(Number(ev.valor_fechado))}</b>. O contrato usa os itens; confira antes de gerar.</Alerta>
+          {!soMateriais && fechada && lista.length && total > 0 && Math.abs(total - Number(ev.desconto ?? 0) - Number(ev.valor_fechado)) > 0.009 ? (
+            <Alerta>Os itens somam <b className="num">{formatBRL(total)}</b>{Number(ev.desconto ?? 0) > 0 ? <> (com o desconto, <b className="num">{formatBRL(total - Number(ev.desconto))}</b>)</> : null} e o valor fechado é <b className="num">{formatBRL(Number(ev.valor_fechado))}</b>. O contrato usa os itens; confira antes de gerar.</Alerta>
           ) : null}
         </>
       )}
@@ -112,16 +125,25 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
   const peca = estoque.data?.find((p) => p.id === pecaId)
 
   // Outras vendas fechadas no mesmo dia: o que elas já levam do acervo.
-  const mesmoDia = useMemo(() => (eventos.data ?? []).filter((e) => e.id !== ev.id && e.data_evento === ev.data_evento && (e.status === 'confirmado' || e.status === 'realizado')), [eventos.data, ev])
+  // Outras vendas fechadas cujo período fora (entrega → devolução) cruza com o desta.
+  const meuPeriodo = periodoFora(ev)
+  const mesmoDia = useMemo(() => (eventos.data ?? []).filter((e) => {
+    if (e.id === ev.id || (e.status !== 'confirmado' && e.status !== 'realizado')) return false
+    const o = periodoFora(e)
+    return o.ini <= meuPeriodo.fim && meuPeriodo.ini <= o.fim
+  }), [eventos.data, ev, meuPeriodo.ini, meuPeriodo.fim])
   const itensDoDia = useItensDasVendas(mesmoDia.map((e) => e.id))
   const n = Number(qtd) || 0
-  const reservadas = peca && peca.tipo === 'acervo' ? reservadasNoDia({ pecaId: peca.id, dia: ev.data_evento, eventoAtual: ev.id, eventos: mesmoDia, itens: itensDoDia.data ?? [] }) : 0
+  const reservadas = peca && peca.tipo === 'acervo' ? reservadasNoPeriodo({ pecaId: peca.id, evento: ev, eventos: mesmoDia, itens: itensDoDia.data ?? [] }) : 0
   // Consumo de venda já fechada já saiu do estoque: o que está aqui volta antes de comparar.
   const jaBaixado = peca?.tipo === 'consumo' && item && (ev.status === 'confirmado' || ev.status === 'realizado') ? item.quantidade : 0
   const livres = peca ? Number(peca.quantidade) - reservadas + jaBaixado : 0
 
-  const q = busca.trim().toLowerCase()
-  const achadas = (estoque.data ?? []).filter((p) => !q || `${p.codigo} ${p.nome} ${p.categoria ?? ''}`.toLowerCase().includes(q)).slice(0, 8)
+  const q = paraBusca(busca)
+  const MOSTRAR = 20
+  const todasAchadas = (estoque.data ?? []).filter((p) => !q || paraBusca(`${p.codigo} ${p.nome} ${p.categoria ?? ''} ${p.observacoes ?? ''}`).includes(q))
+  // Código exato primeiro (quem digita "12" quer a peça 12, não a 112).
+  const achadas = [...todasAchadas].sort((a, b) => Number(paraBusca(b.codigo) === q) - Number(paraBusca(a.codigo) === q)).slice(0, MOSTRAR)
   const escolher = (p: Peca) => {
     setPecaId(p.id)
     if (!descricao.trim() || descricao === peca?.nome) setDescricao(p.nome)
@@ -149,7 +171,7 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
             <span className="codigo">{peca.codigo}</span>
             <span className="cresce">
               <b>{peca.nome}</b>
-              <span className="muted">{peca.tipo === 'consumo' ? 'Consumo' : 'Acervo'} · {peca.quantidade} no estoque{reservadas ? ` · ${reservadas} em outro evento em ${dataBR(ev.data_evento)}` : ''}</span>
+              <span className="muted">{peca.tipo === 'consumo' ? 'Consumo' : 'Acervo'} · {peca.quantidade} no estoque{reservadas ? ` · ${reservadas} em outro evento nesses dias` : ''}</span>
             </span>
             <button type="button" className="btn btn-g btn-sm" onClick={() => setPecaId(null)}>Trocar</button>
           </div>
@@ -171,6 +193,7 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
                 ))}
               </div>
             ) : <Vazio titulo={q ? 'Nada no estoque com essa busca.' : 'O estoque está vazio.'}><Link className="btn btn-s btn-sm" to="/estoque">Cadastrar peças</Link></Vazio>}
+            {todasAchadas.length > MOSTRAR ? <span className="dica">Mostrando {MOSTRAR} de {todasAchadas.length}. Digite o código ou parte do nome para achar as outras.</span> : null}
             <button type="button" className="btn btn-g btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setAvulsa(true); setPecaId(null) }}>Peça fora do estoque</button>
           </div>
         )
@@ -196,7 +219,7 @@ function ItemFolha({ evento: ev, item, tipo, ordem, aoFechar }: { evento: Evento
           {peca && n > livres ? (
             <Alerta>
               {peca.tipo === 'acervo'
-                ? <>Só <b>{Math.max(0, livres)}</b> livre{livres === 1 ? '' : 's'} em {dataBR(ev.data_evento)}{reservadas ? ` (${reservadas} já vão para outro evento no mesmo dia)` : ''}. Dá para salvar assim mesmo.</>
+                ? <>Só <b>{Math.max(0, livres)}</b> livre{livres === 1 ? '' : 's'} {meuPeriodo.ini === meuPeriodo.fim ? `em ${dataBR(meuPeriodo.ini)}` : `de ${dataBR(meuPeriodo.ini).slice(0, 5)} a ${dataBR(meuPeriodo.fim)}`}{reservadas ? ` (${reservadas} estão em outro evento entre a entrega e a devolução)` : ''}. Dá para salvar assim mesmo.</>
                 : <>Só há <b>{Math.max(0, livres)}</b> no estoque. Ao fechar a venda o estoque fica negativo: lembre de repor.</>}
             </Alerta>
           ) : null}
@@ -224,12 +247,11 @@ export function Conferencia({ evento: ev }: { evento: Evento }) {
   const { empresaId } = useEmpresa()
   const avisar = useAvisar()
   const itens = useItens(ev.id)
-  const estoque = useEstoque(empresaId)
   const salvar = useSalvarItem(empresaId, ev.id)
   const atualizar = useAtualizarEvento()
   const [editando, setEditando] = useState(false)
   const [faltas, setFaltas] = useState<Record<string, string>>({})
-  const pecaDe = (id: string | null) => (id ? estoque.data?.find((p) => p.id === id) : undefined)
+  const { pecaDe } = usePecasDaVenda(empresaId, (itens.data ?? []).map((i) => i.peca_id))
   const acervo = (itens.data ?? []).filter((i) => pecaDe(i.peca_id)?.tipo === 'acervo')
   if (!acervo.length || (ev.status !== 'confirmado' && ev.status !== 'realizado')) return null
   const conferido = !!ev.conferido_em && !editando
